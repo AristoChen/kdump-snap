@@ -35,8 +35,11 @@ _log() {
 
     local msg="[$(_timestamp)] [$level] $*"
 
-    # Write to log file
-    echo "$msg" >> "${LOG_FILE}" 2>/dev/null || true
+    # Best-effort log-file write. Group-redirect so a failed `>>` open
+    # (e.g., LOG_FILE not writable for the calling user) is suppressed.
+    # Writing `>> file 2>/dev/null` does NOT suppress it, because the
+    # `>>` is processed before fd 2 is redirected.
+    { echo "$msg" >> "${LOG_FILE}"; } 2>/dev/null || true
 
     # Also output to stderr for daemon logging
     echo "$msg" >&2
