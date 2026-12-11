@@ -14,6 +14,11 @@ fi
 . "${LIB_DIR}/logging.sh"
 . "${LIB_DIR}/kernel-detect.sh"
 
+# Read the same settings as the loader, so a kernel-snap override is shown.
+if [ -f "${SNAP_COMMON:-/etc}/kdump.conf" ]; then
+    . "${SNAP_COMMON:-/etc}/kdump.conf"
+fi
+
 # Colors (if terminal supports it)
 if [ -t 1 ]; then
     RED='\033[0;31m'

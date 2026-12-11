@@ -17,6 +17,12 @@ fi
 . "${LIB_DIR}/logging.sh"
 . "${LIB_DIR}/kernel-detect.sh"
 
+# Read the same settings as the loader, so a kernel-snap override is honored
+# here too (the configure hook restarts this service when they change).
+if [ -f "${SNAP_COMMON:-/etc}/kdump.conf" ]; then
+    . "${SNAP_COMMON:-/etc}/kdump.conf"
+fi
+
 # Configuration
 CHECK_INTERVAL="${KDUMP_WATCH_INTERVAL:-60}"  # Check every 60 seconds
 PID_FILE="${SNAP_COMMON:-/run}/kdump-watch.pid"
