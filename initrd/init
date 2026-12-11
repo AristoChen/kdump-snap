@@ -1,0 +1,293 @@
+#!/bin/sh
+set -eu
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+# Mount essential filesystems
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+
+echo "kdump: Crash kernel booted, capturing dump..."
+
+sleep 1
+
+mkdir -p /mnt
+
+# ---------------------------------------------------------------------------
+# Parse a single parameter from /proc/cmdline.
+# Usage: parse_cmdline_param <name>
+# Handles: name=value  (value may itself contain '=', e.g. LABEL=ubuntu-seed)
+# ---------------------------------------------------------------------------
+parse_cmdline_param() {
+    local name="$1"
+    # Split on spaces, find the matching token, strip the name= prefix
+    tr ' ' '\n' < /proc/cmdline | grep "^${name}=" | sed "s/^${name}=//" | head -n1
+}
+
+# Read dump target from kernel cmdline (set by load-crash-kernel.sh at boot)
+KDUMP_PARTITION="$(parse_cmdline_param kdump.partition)"
+KDUMP_PATH="$(parse_cmdline_param kdump.path)"
+
+# Apply defaults if not supplied
+KDUMP_PARTITION="${KDUMP_PARTITION:-LABEL=ubuntu-seed}"
+KDUMP_PATH="${KDUMP_PATH:-/kdump}"
+
+echo "kdump: dump target: partition=${KDUMP_PARTITION} path=${KDUMP_PATH}"
+
+# Detect filesystem type for a device
+# Uses blkid if available, falls back to magic number detection
+detect_fstype() {
+  local dev="$1"
+
+  # Method 1: Try blkid (busybox applet)
+  if command -v blkid >/dev/null 2>&1; then
+    local fstype
+    fstype=$(blkid -o value -s TYPE "$dev" 2>/dev/null) || true
+    if [ -n "$fstype" ]; then
+      echo "$fstype"
+      return 0
+    fi
+  fi
+
+  # Method 2: Read filesystem magic numbers
+  # This works even without blkid
+  if [ -r "$dev" ]; then
+    # Read first 4KB for magic detection
+    local magic
+
+    # VFAT: Check for FAT signature at offset 54 or 82
+    magic=$(dd if="$dev" bs=1 skip=54 count=5 2>/dev/null | tr -d '\0')
+    case "$magic" in
+      FAT12|FAT16|FAT32) echo "vfat"; return 0 ;;
+    esac
+    magic=$(dd if="$dev" bs=1 skip=82 count=5 2>/dev/null | tr -d '\0')
+    case "$magic" in
+      FAT32) echo "vfat"; return 0 ;;
+    esac
+
+    # ext2/3/4: Magic number 0x53EF at offset 1080
+    magic=$(dd if="$dev" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' ')
+    if [ "$magic" = "53ef" ]; then
+      # Could be ext2, ext3, or ext4 - ext4 is safest choice
+      echo "ext4"
+      return 0
+    fi
+
+    # XFS: Magic "XFSB" at offset 0
+    magic=$(dd if="$dev" bs=1 skip=0 count=4 2>/dev/null)
+    if [ "$magic" = "XFSB" ]; then
+      echo "xfs"
+      return 0
+    fi
+
+    # Btrfs: Magic "_BHRfS_M" at offset 64
+    magic=$(dd if="$dev" bs=1 skip=64 count=8 2>/dev/null)
+    if [ "$magic" = "_BHRfS_M" ]; then
+      echo "btrfs"
+      return 0
+    fi
+  fi
+
+  # Unknown filesystem
+  return 1
+}
+
+# Get mount options based on filesystem type
+get_mount_opts() {
+  local fstype="$1"
+
+  case "$fstype" in
+    vfat|fat|msdos)
+      echo "rw,flush,umask=022"
+      ;;
+    ext4|ext3|ext2)
+      echo "rw,noatime"
+      ;;
+    xfs)
+      echo "rw,noatime"
+      ;;
+    btrfs)
+      echo "rw,noatime"
+      ;;
+    *)
+      echo "rw"
+      ;;
+  esac
+}
+
+# Resolve a partition specifier to a block device path.
+# Accepts: LABEL=<name>  UUID=<uuid>  /dev/<path>
+resolve_partition() {
+  local spec="$1"
+
+  case "$spec" in
+    LABEL=*)
+      local label="${spec#LABEL=}"
+      # Check /dev/disk/by-label first (no subprocesses needed)
+      if [ -L "/dev/disk/by-label/$label" ]; then
+        readlink -f "/dev/disk/by-label/$label"
+        return 0
+      fi
+      # Fall back to blkid
+      if command -v blkid >/dev/null 2>&1; then
+        blkid -L "$label" 2>/dev/null && return 0
+      fi
+      ;;
+    UUID=*)
+      local uuid="${spec#UUID=}"
+      if [ -L "/dev/disk/by-uuid/$uuid" ]; then
+        readlink -f "/dev/disk/by-uuid/$uuid"
+        return 0
+      fi
+      if command -v blkid >/dev/null 2>&1; then
+        blkid -U "$uuid" 2>/dev/null && return 0
+      fi
+      ;;
+    /dev/*)
+      # Already a device path — verify it exists
+      if [ -b "$spec" ]; then
+        echo "$spec"
+        return 0
+      fi
+      ;;
+  esac
+
+  return 1
+}
+
+# Try to mount a device with auto-detected filesystem
+try_mount_device() {
+  local dev="$1"
+  local mountpoint="$2"
+
+  [ -b "$dev" ] || return 1
+
+  local fstype
+  fstype=$(detect_fstype "$dev") || fstype=""
+
+  if [ -n "$fstype" ]; then
+    local opts
+    opts=$(get_mount_opts "$fstype")
+    echo "kdump: Detected $dev as $fstype"
+
+    if mount -t "$fstype" -o "$opts" "$dev" "$mountpoint" 2>/dev/null; then
+      echo "kdump: Mounted $dev ($fstype) at $mountpoint"
+      return 0
+    fi
+  fi
+
+  # Fallback: try common filesystem types
+  for fs in vfat ext4 ext3 ext2 xfs; do
+    local opts
+    opts=$(get_mount_opts "$fs")
+    if mount -t "$fs" -o "$opts" "$dev" "$mountpoint" 2>/dev/null; then
+      echo "kdump: Mounted $dev ($fs) at $mountpoint"
+      return 0
+    fi
+  done
+
+  return 1
+}
+
+# Try to mount the configured dump target partition
+mount_target() {
+  local dev
+
+  # Method 1: Resolve the configured partition specifier
+  dev=$(resolve_partition "$KDUMP_PARTITION") && {
+    if try_mount_device "$dev" /mnt; then
+      return 0
+    fi
+    echo "kdump: WARN - configured partition ($KDUMP_PARTITION -> $dev) could not be mounted"
+  }
+
+  # Method 2 (fallback): scan well-known first-partition paths.
+  # Only reached if the configured specifier fails (e.g. device not yet enumerated).
+  echo "kdump: falling back to partition discovery"
+  for dev in /dev/mmcblk2p1 /dev/mmcblk1p1 /dev/mmcblk0p1 \
+             /dev/nvme0n1p1 /dev/sda1 /dev/vda1; do
+    if try_mount_device "$dev" /mnt; then
+      return 0
+    fi
+  done
+
+  # Method 3: full scan
+  for dev in /dev/mmcblk*p* /dev/nvme*n*p* /dev/sd*[0-9] /dev/vd*[0-9]; do
+    [ -b "$dev" ] || continue
+    case "$dev" in
+      /dev/mmcblk2p1|/dev/mmcblk1p1|/dev/mmcblk0p1) continue ;;
+      /dev/nvme0n1p1|/dev/sda1|/dev/vda1) continue ;;
+    esac
+    if try_mount_device "$dev" /mnt; then
+      return 0
+    fi
+  done
+
+  return 1
+}
+
+if mount_target; then
+  # KDUMP_PATH is relative to the partition root (e.g. /kdump)
+  DUMP_ROOT="/mnt${KDUMP_PATH}"
+  mkdir -p "$DUMP_ROOT"
+
+  # Generate unique crash ID
+  CRASH_ID="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '-' || echo unknown)"
+  CRASH_DIR="${DUMP_ROOT}/${CRASH_ID}"
+  mkdir -p "$CRASH_DIR"
+
+  echo "kdump: Crash ID: ${CRASH_ID}"
+  echo "$CRASH_ID" > "${DUMP_ROOT}/last_crash_id"
+
+  # Capture crash metadata
+  cat > "$CRASH_DIR/crash.info" <<CINFO
+CRASH_ID=${CRASH_ID}
+CRASH_TIME=$(cat /proc/uptime 2>/dev/null | cut -d' ' -f1)
+KERNEL_VERSION=$(uname -r 2>/dev/null || echo unknown)
+CINFO
+
+  # Capture kernel memory dump
+  if [ -r /proc/vmcore ]; then
+    echo "kdump: Capturing vmcore (this may take a while)..."
+
+    # Use makedumpfile with compression and filtering
+    # -c = compress, -d 31 = exclude all unnecessary pages
+    if /usr/bin/makedumpfile -c -d 31 /proc/vmcore "$CRASH_DIR/vmcore.dump" 2>"$CRASH_DIR/makedumpfile.log"; then
+      echo "kdump: vmcore captured successfully"
+    else
+      echo "kdump: makedumpfile failed, trying raw capture..."
+      # Fallback: raw copy (may be large)
+      dd if=/proc/vmcore of="$CRASH_DIR/vmcore.raw" bs=1M 2>/dev/null || true
+    fi
+
+    # Extract dmesg from vmcore
+    echo "kdump: Extracting kernel log..."
+    /usr/bin/makedumpfile --dump-dmesg /proc/vmcore "$CRASH_DIR/dmesg.log" 2>/dev/null || true
+  else
+    echo "kdump: ERROR - /proc/vmcore not readable"
+    echo "vmcore_not_readable" > "$CRASH_DIR/error"
+  fi
+
+  sync
+
+  # Clean unmount
+  umount /mnt 2>/dev/null || mount -o remount,ro /mnt 2>/dev/null || true
+
+  echo "kdump: Crash dump saved to ${CRASH_DIR}"
+else
+  echo "kdump: ERROR - Could not mount target partition"
+fi
+
+sync
+sleep 2
+
+echo "kdump: Rebooting system..."
+
+# Hard reboot via sysrq
+echo b > /proc/sysrq-trigger
+
+# Fallback reboot methods
+reboot -f 2>/dev/null || true
+echo 1 > /proc/sys/kernel/sysrq
+echo b > /proc/sysrq-trigger

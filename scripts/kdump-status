@@ -1,0 +1,133 @@
+#!/bin/sh
+# kdump-status: Show kdump snap status
+set -eu
+
+# Determine script location and load libraries
+if [ -n "${SNAP:-}" ]; then
+    LIB_DIR="${SNAP}/scripts/lib"
+else
+    SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+    LIB_DIR="${SCRIPT_DIR}/lib"
+fi
+
+# Load libraries
+. "${LIB_DIR}/logging.sh"
+. "${LIB_DIR}/kernel-detect.sh"
+
+# Colors (if terminal supports it)
+if [ -t 1 ]; then
+    RED='\033[0;31m'
+    GREEN='\033[0;32m'
+    YELLOW='\033[0;33m'
+    NC='\033[0m' # No Color
+else
+    RED=''
+    GREEN=''
+    YELLOW=''
+    NC=''
+fi
+
+status_ok() {
+    printf "${GREEN}[OK]${NC} %s\n" "$1"
+}
+
+status_fail() {
+    printf "${RED}[FAIL]${NC} %s\n" "$1"
+}
+
+status_warn() {
+    printf "${YELLOW}[WARN]${NC} %s\n" "$1"
+}
+
+status_info() {
+    printf "      %s\n" "$1"
+}
+
+echo "=== kdump Status ==="
+echo ""
+
+# Check crashkernel memory reservation
+crash_size=$(cat /sys/kernel/kexec_crash_size 2>/dev/null || echo 0)
+if [ "$crash_size" != "0" ]; then
+    crash_mb=$((crash_size / 1024 / 1024))
+    status_ok "Crashkernel memory reserved: ${crash_mb}MB (${crash_size} bytes)"
+else
+    status_fail "Crashkernel memory not reserved"
+    status_info "Add 'crashkernel=256M' to kernel command line in gadget snap"
+fi
+
+# Check crash kernel loaded
+crash_loaded=$(cat /sys/kernel/kexec_crash_loaded 2>/dev/null || echo 0)
+if [ "$crash_loaded" = "1" ]; then
+    status_ok "Crash kernel loaded"
+else
+    status_fail "Crash kernel not loaded"
+fi
+
+# Check kernel snap detection
+echo ""
+echo "--- Kernel Snap ---"
+kernel_snap=$(get_kernel_snap 2>/dev/null) && {
+    status_ok "Kernel snap detected: ${kernel_snap}"
+
+    # Get revision
+    if [ -L "/snap/${kernel_snap}/current" ]; then
+        revision=$(readlink "/snap/${kernel_snap}/current" | xargs basename)
+        status_info "Current revision: ${revision}"
+    fi
+
+    # Get kernel type
+    kernel_info=$(detect_kernel_type "$kernel_snap" 2>/dev/null) && {
+        kernel_type="${kernel_info%%:*}"
+        kernel_path="${kernel_info#*:}"
+        status_info "Kernel type: ${kernel_type}"
+        status_info "Kernel path: ${kernel_path}"
+    } || status_warn "Could not detect kernel type"
+
+} || status_fail "Could not detect kernel snap"
+
+# Check saved state
+echo ""
+echo "--- Saved State ---"
+state_file="${SNAP_COMMON:-/tmp}/kernel-snap-state"
+if [ -f "$state_file" ]; then
+    . "$state_file"
+    status_info "Last loaded kernel: ${KERNEL_SNAP:-unknown} rev ${KERNEL_REVISION:-unknown}"
+    status_info "Saved at: ${SAVED_AT:-unknown}"
+else
+    status_warn "No saved state (crash kernel may not have been loaded by this snap)"
+fi
+
+# Check kdump initrd
+echo ""
+echo "--- kdump Initrd ---"
+if [ -n "${SNAP:-}" ]; then
+    initrd_path="${SNAP}/kdump/kdump-initrd.img"
+else
+    initrd_path="$(dirname "$0")/../kdump/kdump-initrd.img"
+fi
+
+if [ -f "$initrd_path" ]; then
+    initrd_size=$(stat -c%s "$initrd_path" 2>/dev/null || echo 0)
+    initrd_kb=$((initrd_size / 1024))
+    status_ok "kdump initrd found: ${initrd_path} (${initrd_kb}KB)"
+else
+    status_fail "kdump initrd not found: ${initrd_path}"
+fi
+
+# Check log file
+echo ""
+echo "--- Logs ---"
+log_file="${SNAP_COMMON:-/tmp}/logs/kdump.log"
+if [ -f "$log_file" ]; then
+    log_lines=$(wc -l < "$log_file" 2>/dev/null || echo 0)
+    status_info "Log file: ${log_file} (${log_lines} lines)"
+    echo ""
+    echo "Last 5 log entries:"
+    tail -5 "$log_file" 2>/dev/null | sed 's/^/  /'
+else
+    status_info "Log file not found (not yet created)"
+fi
+
+echo ""
+echo "=== End Status ==="

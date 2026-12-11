@@ -1,0 +1,172 @@
+name: kdump
+base: core24
+version: '0.2'
+summary: Kernel crash dump loader for Ubuntu Core
+description: |
+  Loads the kdump capture kernel on Ubuntu Core 24.
+
+  Features:
+  - Auto-detects kernel snap (no hardcoded kernel name)
+  - Monitors for kernel snap refreshes and reloads crash kernel
+  - Supports FIT images (ARM embedded) and raw kernel images
+  - Configurable dump target: partition (LABEL=, UUID=, /dev/) and path
+
+  Prerequisites:
+  - Add 'crashkernel=256M' to kernel command line in gadget snap
+
+  Configuration:
+    snap set kdump kernel-snap=<name>           # Override auto-detection
+    snap set kdump dump-level=<0-31>            # makedumpfile filter level
+    snap set kdump extra-cmdline="..."          # Additional crash kernel params
+    snap set kdump dump-partition=LABEL=<name>  # Target partition (LABEL=, UUID=, /dev/)
+    snap set kdump dump-path=/kdump             # Path within the partition
+    snap set kdump retention.max-count=5        # Max number of dumps to keep
+    snap set kdump retention.max-age-days=30    # Delete dumps older than N days
+    snap set kdump retention.max-size-mb=1024   # Max total dump size in MB
+
+  Commands:
+    kdump.status    # Show current status
+    kdump.reload    # Force reload crash kernel
+    kdump.cleanup   # Run dump retention manager manually
+
+grade: devel
+confinement: devmode
+
+apps:
+  # Main daemon - loads crash kernel on startup and monitors for changes
+  daemon:
+    command: bin/load-crash-kernel.sh
+    daemon: simple
+    restart-condition: on-failure
+    restart-delay: 5s
+    # For future strict confinement:
+    # plugs:
+    #   - kernel-module-control
+    #   - hardware-observe
+    #   - mount-observe
+    #   - block-devices
+
+  # Background watcher for kernel snap changes
+  watch:
+    command: bin/kdump-watch
+    daemon: simple
+    restart-condition: on-failure
+    restart-delay: 10s
+    after:
+      - daemon
+
+  # Status command
+  status:
+    command: bin/kdump-status
+
+  # Force reload command
+  reload:
+    command: bin/load-crash-kernel.sh --reload
+
+  # Retention manager - runs once at boot to clean up old dumps
+  cleanup-daemon:
+    command: bin/kdump-cleanup
+    daemon: oneshot
+    # Run after the main daemon so logging is set up
+    after:
+      - daemon
+
+  # Manual cleanup command
+  cleanup:
+    command: bin/kdump-cleanup
+
+parts:
+  # Main scripts
+  scripts:
+    plugin: dump
+    source: scripts
+    organize:
+      load-crash-kernel.sh: bin/load-crash-kernel.sh
+      kdump-watch: bin/kdump-watch
+      kdump-status: bin/kdump-status
+      kdump-cleanup: bin/kdump-cleanup
+      lib/logging.sh: scripts/lib/logging.sh
+      lib/kernel-detect.sh: scripts/lib/kernel-detect.sh
+
+  # kexec and u-boot tools
+  tools:
+    plugin: nil
+    stage-packages:
+      - kexec-tools
+      - u-boot-tools
+    organize:
+      usr/sbin/kexec: bin/kexec
+      usr/bin/dumpimage: bin/dumpimage
+
+  # kdump initrd - minimal environment for crash capture
+  kdump-initrd:
+    plugin: nil
+    source: initrd
+    build-packages:
+      - cpio
+      - gzip
+      - binutils
+      - libc-bin
+      - busybox-static
+      - makedumpfile
+    override-build: |
+      set -eux
+
+      WORK="$CRAFT_PART_BUILD/initrd-root"
+      OUTDIR="$CRAFT_PART_INSTALL/kdump"
+
+      rm -rf "$WORK"
+      mkdir -p "$WORK"/{bin,sbin,etc,proc,sys,dev,mnt,tmp,usr/bin,lib,lib64}
+      mkdir -p "$OUTDIR"
+
+      # --- Copy busybox (static) ---
+      BUSYBOX_SRC="$(command -v busybox)"
+      cp "$BUSYBOX_SRC" "$WORK/bin/busybox"
+      chmod +x "$WORK/bin/busybox"
+
+      # Minimal applets we need (all symlink to busybox)
+      # Note: blkid and od are needed for filesystem type detection
+      for cmd in sh mount umount cat dd sleep echo mkdir sync ls cp mv rm \
+                 mknod dmesg reboot poweroff grep head tail tr cut \
+                 blkid od readlink uname; do
+        ln -sf busybox "$WORK/bin/$cmd"
+      done
+
+      # --- Copy makedumpfile ---
+      MK_HOST="$(command -v makedumpfile)"
+      cp "$MK_HOST" "$WORK/usr/bin/makedumpfile"
+      chmod +x "$WORK/usr/bin/makedumpfile"
+
+      # --- Copy makedumpfile dynamic loader + shared libs into initrd ---
+      copy_abs() {
+        p="$1"
+        [ -z "$p" ] && return 0
+        [ ! -e "$p" ] && return 0
+        mkdir -p "$WORK/$(dirname "$p")"
+        cp -L "$p" "$WORK/$p" 2>/dev/null || true
+      }
+
+      # 1) ELF interpreter (dynamic loader)
+      interp="$(readelf -l "$MK_HOST" | awk '/interpreter/ {gsub(/\[|\]/,"",$NF); print $NF}')"
+      copy_abs "$interp"
+
+      # 2) Shared libs from ldd
+      ldd "$MK_HOST" | awk '
+        /=> \// {print $3}
+        /^[[:space:]]*\/lib/ {print $1}
+      ' | while read -r lib; do
+        case "$lib" in
+          *vdso*) continue ;;
+        esac
+        copy_abs "$lib"
+      done
+
+      # --- Copy init script from source ---
+      cp "$CRAFT_PART_SRC/init" "$WORK/init"
+      chmod +x "$WORK/init"
+
+      # Create the compressed initrd image
+      (cd "$WORK" && find . -print0 | cpio --null -ov --format=newc) \
+        | gzip -9 > "$OUTDIR/kdump-initrd.img"
+
+      echo "kdump-initrd.img created: $(ls -lh "$OUTDIR/kdump-initrd.img")"

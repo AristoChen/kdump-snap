@@ -1,0 +1,310 @@
+#!/bin/sh
+# kdump-cleanup: Retention manager for crash dumps stored on ubuntu-seed.
+#
+# Policies are applied in order; each pass may delete dumps before
+# the next policy runs:
+#   1. max-age-days  – remove dumps older than N days (default: 30)
+#   2. max-count     – keep only the N most recent dumps (default: 5)
+#   3. max-size-mb   – delete oldest dumps until total size < N MB (default: 1024)
+#
+# Usage:
+#   kdump-cleanup [--dry-run]
+#
+# Configuration (via snap set):
+#   snap set kdump retention.max-count=5
+#   snap set kdump retention.max-age-days=30
+#   snap set kdump retention.max-size-mb=1024
+#
+set -eu
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+LIB_DIR="${SNAP:-$SCRIPT_DIR}/scripts/lib"
+. "${LIB_DIR}/logging.sh"
+
+CONFIG_FILE="${SNAP_COMMON:-/tmp}/kdump.conf"
+
+# Override log file for cleanup
+LOG_FILE="${LOG_DIR}/kdump-cleanup.log"
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+DRY_RUN=0
+[ "${1:-}" = "--dry-run" ] && DRY_RUN=1
+
+# Print size of a directory in MB (integer)
+dir_size_mb() {
+    du -sm "$1" 2>/dev/null | cut -f1
+}
+
+# Print total size of all dumps in MB
+total_size_mb() {
+    local dump_root="$1"
+    du -sm "$dump_root" 2>/dev/null | cut -f1
+}
+
+# Age of a directory in days (integer, rounded down)
+dir_age_days() {
+    local dir="$1"
+    local now
+    local mtime
+    now=$(date +%s)
+    # Use crash.info mtime as canonical time if present, else dir itself
+    local ref="${dir}/crash.info"
+    [ -f "$ref" ] || ref="$dir"
+    mtime=$(stat -c %Y "$ref" 2>/dev/null || echo "$now")
+    echo $(( (now - mtime) / 86400 ))
+}
+
+# List crash dump directories sorted newest-first
+list_dumps_newest_first() {
+    local dump_root="$1"
+    # Each crash dump is a directory directly under dump_root
+    find "$dump_root" -mindepth 1 -maxdepth 1 -type d \
+        -exec stat -c '%Y %n' {} \; 2>/dev/null \
+        | sort -rn \
+        | awk '{print $2}'
+}
+
+# Remove a dump directory (respects DRY_RUN)
+remove_dump() {
+    local dir="$1"
+    local reason="$2"
+    if [ "$DRY_RUN" = "1" ]; then
+        log_info "cleanup: [dry-run] would remove $(basename "$dir") ($reason)"
+    else
+        log_info "cleanup: removing $(basename "$dir") ($reason)"
+        rm -rf "$dir"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Load configuration
+# ---------------------------------------------------------------------------
+
+load_config() {
+    # Defaults
+    DUMP_PARTITION="LABEL=ubuntu-seed"
+    DUMP_PATH="/kdump"
+    MAX_COUNT=5
+    MAX_AGE_DAYS=30
+    MAX_SIZE_MB=1024
+
+    if [ -f "$CONFIG_FILE" ]; then
+        # shellcheck disable=SC1090
+        . "$CONFIG_FILE"
+        DUMP_PARTITION="${KDUMP_DUMP_PARTITION:-$DUMP_PARTITION}"
+        DUMP_PATH="${KDUMP_DUMP_PATH:-$DUMP_PATH}"
+        MAX_COUNT="${KDUMP_RETENTION_MAX_COUNT:-$MAX_COUNT}"
+        MAX_AGE_DAYS="${KDUMP_RETENTION_MAX_AGE_DAYS:-$MAX_AGE_DAYS}"
+        MAX_SIZE_MB="${KDUMP_RETENTION_MAX_SIZE_MB:-$MAX_SIZE_MB}"
+    fi
+
+    log_info "cleanup: target: partition=$DUMP_PARTITION path=$DUMP_PATH"
+    log_info "cleanup: policy: max-count=$MAX_COUNT  max-age-days=$MAX_AGE_DAYS  max-size-mb=$MAX_SIZE_MB"
+}
+
+# ---------------------------------------------------------------------------
+# Mount ubuntu-seed if not already mounted
+# ---------------------------------------------------------------------------
+
+MOUNTED_BY_US=0
+DUMP_ROOT=""
+
+# Resolve a partition specifier (LABEL=, UUID=, /dev/) to a block device path
+resolve_partition() {
+    local spec="$1"
+    case "$spec" in
+        LABEL=*)
+            local label="${spec#LABEL=}"
+            [ -L "/dev/disk/by-label/$label" ] && { readlink -f "/dev/disk/by-label/$label"; return 0; }
+            blkid -L "$label" 2>/dev/null && return 0
+            ;;
+        UUID=*)
+            local uuid="${spec#UUID=}"
+            [ -L "/dev/disk/by-uuid/$uuid" ] && { readlink -f "/dev/disk/by-uuid/$uuid"; return 0; }
+            blkid -U "$uuid" 2>/dev/null && return 0
+            ;;
+        /dev/*)
+            [ -b "$spec" ] && { echo "$spec"; return 0; }
+            ;;
+    esac
+    return 1
+}
+
+mount_seed() {
+    # Check if the configured partition is already mounted by the OS
+    local existing
+    existing=$(findmnt -S "$DUMP_PARTITION" -o TARGET -n 2>/dev/null || true)
+    if [ -n "$existing" ]; then
+        log_info "cleanup: $DUMP_PARTITION already mounted at $existing"
+        DUMP_ROOT="${existing}${DUMP_PATH}"
+        return 0
+    fi
+
+    # Mount it ourselves
+    local mnt="${SNAP_COMMON:-/tmp}/kdump-mnt"
+    mkdir -p "$mnt"
+
+    local dev
+    dev=$(resolve_partition "$DUMP_PARTITION") || {
+        log_warn "cleanup: could not resolve partition $DUMP_PARTITION, skipping cleanup"
+        return 1
+    }
+
+    local fstype opts
+    fstype=$(blkid -o value -s TYPE "$dev" 2>/dev/null || true)
+    case "$fstype" in
+        vfat|fat|msdos) opts="rw,flush,umask=022" ;;
+        ext4|ext3|ext2|xfs|btrfs) opts="rw,noatime" ;;
+        *) opts="rw" ;;
+    esac
+
+    if mount -t "${fstype:-auto}" -o "$opts" "$dev" "$mnt" 2>/dev/null; then
+        log_info "cleanup: mounted $DUMP_PARTITION ($dev, ${fstype:-auto}) at $mnt"
+        MOUNTED_BY_US=1
+        DUMP_ROOT="${mnt}${DUMP_PATH}"
+        return 0
+    fi
+
+    log_warn "cleanup: could not mount $DUMP_PARTITION ($dev), skipping cleanup"
+    return 1
+}
+
+umount_seed() {
+    if [ "$MOUNTED_BY_US" = "1" ] && [ -n "$DUMP_ROOT" ]; then
+        local mnt
+        mnt=$(dirname "$DUMP_ROOT")
+        umount "$mnt" 2>/dev/null || true
+        MOUNTED_BY_US=0
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Retention policies
+# ---------------------------------------------------------------------------
+
+# Policy 1: Remove dumps older than MAX_AGE_DAYS
+policy_max_age() {
+    local dump_root="$1"
+    local removed=0
+
+    log_info "cleanup: [policy:max-age] checking for dumps older than ${MAX_AGE_DAYS} days"
+
+    list_dumps_newest_first "$dump_root" | while read -r dir; do
+        local age
+        age=$(dir_age_days "$dir")
+        if [ "$age" -gt "$MAX_AGE_DAYS" ]; then
+            remove_dump "$dir" "age=${age}d > max=${MAX_AGE_DAYS}d"
+            removed=$((removed + 1))
+        fi
+    done
+
+    log_info "cleanup: [policy:max-age] done"
+}
+
+# Policy 2: Keep only the MAX_COUNT most recent dumps
+policy_max_count() {
+    local dump_root="$1"
+
+    log_info "cleanup: [policy:max-count] keeping at most ${MAX_COUNT} dumps"
+
+    local idx=0
+    list_dumps_newest_first "$dump_root" | while read -r dir; do
+        idx=$((idx + 1))
+        if [ "$idx" -gt "$MAX_COUNT" ]; then
+            remove_dump "$dir" "count=${idx} > max=${MAX_COUNT}"
+        fi
+    done
+
+    log_info "cleanup: [policy:max-count] done"
+}
+
+# Policy 3: Delete oldest dumps until total size is under MAX_SIZE_MB
+policy_max_size() {
+    local dump_root="$1"
+
+    log_info "cleanup: [policy:max-size] target < ${MAX_SIZE_MB} MB"
+
+    local current_mb
+    current_mb=$(total_size_mb "$dump_root")
+    log_info "cleanup: [policy:max-size] current usage: ${current_mb} MB"
+
+    if [ "$current_mb" -le "$MAX_SIZE_MB" ]; then
+        log_info "cleanup: [policy:max-size] within limit, nothing to do"
+        return 0
+    fi
+
+    # Delete oldest first until we are under the limit
+    # Reverse the list (oldest first) by reading newest-first into a temp file
+    local tmp_list
+    tmp_list=$(mktemp)
+    list_dumps_newest_first "$dump_root" > "$tmp_list"
+
+    # Collect in reverse order (oldest first) using line count trick
+    local total_lines
+    total_lines=$(wc -l < "$tmp_list")
+    local line=$total_lines
+
+    while [ "$line" -ge 1 ]; do
+        current_mb=$(total_size_mb "$dump_root")
+        if [ "$current_mb" -le "$MAX_SIZE_MB" ]; then
+            break
+        fi
+
+        local dir
+        dir=$(sed -n "${line}p" "$tmp_list")
+        if [ -n "$dir" ] && [ -d "$dir" ]; then
+            remove_dump "$dir" "size=${current_mb}MB > max=${MAX_SIZE_MB}MB"
+        fi
+        line=$((line - 1))
+    done
+
+    rm -f "$tmp_list"
+
+    current_mb=$(total_size_mb "$dump_root")
+    log_info "cleanup: [policy:max-size] done, usage now: ${current_mb} MB"
+}
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+main() {
+    log_info "cleanup: starting retention manager"
+    [ "$DRY_RUN" = "1" ] && log_info "cleanup: dry-run mode enabled, no files will be deleted"
+
+    load_config
+
+    if ! mount_seed; then
+        exit 0
+    fi
+
+    # Ensure the kdump directory exists before we try to operate on it
+    if [ ! -d "$DUMP_ROOT" ]; then
+        log_info "cleanup: $DUMP_ROOT does not exist, nothing to clean"
+        umount_seed
+        exit 0
+    fi
+
+    # Count existing dumps
+    local dump_count
+    dump_count=$(find "$DUMP_ROOT" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+    log_info "cleanup: found ${dump_count} crash dump(s) in $DUMP_ROOT"
+
+    if [ "$dump_count" -eq 0 ]; then
+        log_info "cleanup: no dumps found, nothing to do"
+        umount_seed
+        exit 0
+    fi
+
+    policy_max_age "$DUMP_ROOT"
+    policy_max_count "$DUMP_ROOT"
+    policy_max_size "$DUMP_ROOT"
+
+    umount_seed
+    log_info "cleanup: retention manager complete"
+}
+
+main "$@"

@@ -1,0 +1,25 @@
+#!/bin/sh
+# install hook: initial filesystem setup after snap installation.
+#
+# Default settings and kdump.conf are seeded by the configure hook, which
+# snapd runs immediately after this hook on install. Keep this hook narrow:
+# create runtime directories and surface any prerequisites the user must
+# satisfy in the gadget.
+set -eu
+
+# Runtime directories used by the daemon and crash-capture pipeline.
+mkdir -p "${SNAP_COMMON}/logs"
+mkdir -p "${SNAP_COMMON}/kdump"
+
+# Warn early if the gadget did not reserve crashkernel memory — without it,
+# the daemon cannot load a crash kernel.
+if [ -r /proc/cmdline ]; then
+    if ! grep -q "crashkernel=" /proc/cmdline; then
+        echo "WARNING: 'crashkernel=' not found in kernel command line"
+        echo "Add 'crashkernel=256M' to your gadget snap's cmdline configuration"
+        echo "The kdump daemon will not work until this is configured"
+    fi
+fi
+
+echo "kdump installed successfully"
+echo "Run 'kdump.status' to check status"
