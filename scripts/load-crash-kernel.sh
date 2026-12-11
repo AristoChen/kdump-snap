@@ -3,6 +3,13 @@
 # This script auto-detects the kernel snap and loads the crash kernel via kexec
 set -eu
 
+# kexec requires root. Refuse early so user-invoked `kdump.reload` gives
+# a clean error instead of failing partway through.
+if [ "$(id -u)" != "0" ]; then
+    echo "Error: $(basename "$0") must be run as root. Use: sudo kdump.reload" >&2
+    exit 1
+fi
+
 # Determine script location and load libraries
 if [ -n "${SNAP:-}" ]; then
     LIB_DIR="${SNAP}/scripts/lib"
@@ -192,17 +199,13 @@ main() {
         fit)
             extract_fit_image "$kernel_path" "${KDUMP_WORK_DIR}"
             final_kernel="${KDUMP_WORK_DIR}/Image"
-            if [ -f "${KDUMP_WORK_DIR}/dtb" ]; then
-                final_dtb="${KDUMP_WORK_DIR}/dtb"
-            fi
+            [ -f "${KDUMP_WORK_DIR}/dtb" ] && final_dtb="${KDUMP_WORK_DIR}/dtb"
             ;;
         image)
-            # Raw Image, look for separate DTB
             final_dtb=$(find_dtb "$kernel_snap") || true
             ;;
         bzimage)
-            # x86, no DTB needed
-            final_dtb=""
+            : # x86, no DTB needed
             ;;
         *)
             die "Unknown kernel type: ${kernel_type}"
