@@ -212,13 +212,14 @@ main() {
             ;;
     esac
 
-    # Append dump target parameters so the initrd knows where to write the dump.
+    # Append dump parameters so the initrd knows where and how to write the dump.
     # These are passed via the crash kernel cmdline since the initrd is a sealed
     # environment with no access to snap config at crash time.
     local dump_partition="${KDUMP_DUMP_PARTITION:-LABEL=ubuntu-seed}"
     local dump_path="${KDUMP_DUMP_PATH:-/kdump}"
-    local cmdline_with_target="${KDUMP_CMDLINE} kdump.partition=${dump_partition} kdump.path=${dump_path}"
-    log_info "Dump target: partition=${dump_partition} path=${dump_path}"
+    local dump_level="${KDUMP_DUMP_LEVEL:-31}"
+    local cmdline_with_target="${KDUMP_CMDLINE} kdump.partition=${dump_partition} kdump.path=${dump_path} kdump.level=${dump_level}"
+    log_info "Dump target: partition=${dump_partition} path=${dump_path} level=${dump_level}"
 
     # Load the crash kernel
     load_crash_kernel "$final_kernel" "$final_dtb" "${KDUMP_INITRD}" "${cmdline_with_target}"

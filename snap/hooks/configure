@@ -33,6 +33,13 @@ retention_max_count=$(snap_get retention.max-count 5)
 retention_max_age_days=$(snap_get retention.max-age-days 30)
 retention_max_size_mb=$(snap_get retention.max-size-mb 1024)
 
+# The initrd passes dump-level straight to `makedumpfile -d`. Reject bad values
+# now, while `snap set` can still report them, rather than at crash time.
+case "$dump_level" in
+    [0-9]|[12][0-9]|3[01]) ;;
+    *) echo "dump-level must be an integer from 0 to 31, got '${dump_level}'" >&2; exit 1 ;;
+esac
+
 # Write resolved values back so defaults are visible via `snap get`,
 # and so cleared values fall back to defaults on the next run.
 snapctl set kernel-snap="$kernel_snap"

@@ -20,15 +20,17 @@ parse_cmdline_param() {
     tr ' ' '\n' < /proc/cmdline | grep "^${name}=" | sed "s/^${name}=//" | head -n1
 }
 
-# Read dump target from kernel cmdline (set by load-crash-kernel.sh at boot)
+# Read dump target and level from kernel cmdline (set by load-crash-kernel.sh at boot)
 KDUMP_PARTITION="$(parse_cmdline_param kdump.partition)"
 KDUMP_PATH="$(parse_cmdline_param kdump.path)"
+KDUMP_LEVEL="$(parse_cmdline_param kdump.level)"
 
 # Apply defaults if not supplied
 KDUMP_PARTITION="${KDUMP_PARTITION:-LABEL=ubuntu-seed}"
 KDUMP_PATH="${KDUMP_PATH:-/kdump}"
+KDUMP_LEVEL="${KDUMP_LEVEL:-31}"
 
-echo "kdump: dump target: partition=${KDUMP_PARTITION} path=${KDUMP_PATH}"
+echo "kdump: dump target: partition=${KDUMP_PARTITION} path=${KDUMP_PATH} level=${KDUMP_LEVEL}"
 
 # Detect filesystem type for a device
 # Uses blkid if available, falls back to magic number detection
@@ -229,8 +231,8 @@ CINFO
     echo "kdump: Capturing vmcore (this may take a while)..."
 
     # Use makedumpfile with compression and filtering
-    # -c = compress, -d 31 = exclude all unnecessary pages
-    if /usr/bin/makedumpfile -c -d 31 /proc/vmcore "$CRASH_DIR/vmcore.dump" 2>"$CRASH_DIR/makedumpfile.log"; then
+    # -c = compress, -d = dump level from snap config (31 excludes all unnecessary pages)
+    if /usr/bin/makedumpfile -c -d "$KDUMP_LEVEL" /proc/vmcore "$CRASH_DIR/vmcore.dump" 2>"$CRASH_DIR/makedumpfile.log"; then
       echo "kdump: vmcore captured successfully"
     else
       echo "kdump: makedumpfile failed, trying raw capture..."
