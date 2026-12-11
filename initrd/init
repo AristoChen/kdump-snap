@@ -117,27 +117,9 @@ resolve_partition() {
   local spec="$1"
 
   case "$spec" in
-    LABEL=*)
-      local label="${spec#LABEL=}"
-      # Check /dev/disk/by-label first (no subprocesses needed)
-      if [ -L "/dev/disk/by-label/$label" ]; then
-        readlink -f "/dev/disk/by-label/$label"
-        return 0
-      fi
-      # Fall back to blkid
-      if command -v blkid >/dev/null 2>&1; then
-        blkid -L "$label" 2>/dev/null && return 0
-      fi
-      ;;
-    UUID=*)
-      local uuid="${spec#UUID=}"
-      if [ -L "/dev/disk/by-uuid/$uuid" ]; then
-        readlink -f "/dev/disk/by-uuid/$uuid"
-        return 0
-      fi
-      if command -v blkid >/dev/null 2>&1; then
-        blkid -U "$uuid" 2>/dev/null && return 0
-      fi
+    LABEL=*|UUID=*)
+      # No udev here, so no /dev/disk/by-*, and busybox has no blkid applet.
+      findfs "$spec" 2>/dev/null && return 0
       ;;
     /dev/*)
       # Already a device path: verify it exists

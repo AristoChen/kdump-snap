@@ -128,7 +128,7 @@ parts:
       # Note: blkid and od are needed for filesystem type detection
       for cmd in sh mount umount cat dd sleep echo mkdir sync ls cp mv rm \
                  mknod dmesg reboot poweroff grep head tail tr cut \
-                 blkid od readlink uname; do
+                 blkid findfs od uname; do
         ln -sf busybox "$WORK/bin/$cmd"
       done
 
