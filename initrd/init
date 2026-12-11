@@ -14,14 +14,9 @@ sleep 1
 
 mkdir -p /mnt
 
-# ---------------------------------------------------------------------------
-# Parse a single parameter from /proc/cmdline.
-# Usage: parse_cmdline_param <name>
-# Handles: name=value  (value may itself contain '=', e.g. LABEL=ubuntu-seed)
-# ---------------------------------------------------------------------------
+# Extract `name=value` from /proc/cmdline (value may contain '=').
 parse_cmdline_param() {
     local name="$1"
-    # Split on spaces, find the matching token, strip the name= prefix
     tr ' ' '\n' < /proc/cmdline | grep "^${name}=" | sed "s/^${name}=//" | head -n1
 }
 
@@ -145,7 +140,7 @@ resolve_partition() {
       fi
       ;;
     /dev/*)
-      # Already a device path — verify it exists
+      # Already a device path: verify it exists
       if [ -b "$spec" ]; then
         echo "$spec"
         return 0

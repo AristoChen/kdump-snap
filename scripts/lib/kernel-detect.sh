@@ -25,7 +25,7 @@ detect_kernel_snap() {
 
     # Method 1: Check /proc/cmdline for snap_kernel parameter (UC20+)
     if [ -r /proc/cmdline ]; then
-        snap_name=$(cat /proc/cmdline | tr ' ' '\n' | grep '^snap_kernel=' | cut -d= -f2 | head -1)
+        snap_name=$(tr ' ' '\n' < /proc/cmdline | grep '^snap_kernel=' | cut -d= -f2 | head -1)
         if [ -n "$snap_name" ]; then
             log_info "Found kernel snap from cmdline: ${snap_name}"
             echo "$snap_name"
@@ -54,14 +54,13 @@ detect_kernel_snap() {
     log_debug "Scanning /snap for kernel image files..."
     for snap_dir in /snap/*/current; do
         [ -d "$snap_dir" ] || continue
-        local name=$(echo "$snap_dir" | cut -d/ -f3)
+        local name="${snap_dir#/snap/}"
+        name="${name%/current}"
 
-        # Skip well-known non-kernel snaps
         case "$name" in
             snapd|core*|bare|kdump) continue ;;
         esac
 
-        # Check for kernel image files (FIT image, raw Image, or vmlinuz)
         if [ -f "${snap_dir}/kernel.img" ] || \
            [ -f "${snap_dir}/Image" ] || \
            [ -f "${snap_dir}/vmlinuz" ] || \
@@ -76,12 +75,11 @@ detect_kernel_snap() {
     log_debug "Checking for snaps with 'kernel' in name..."
     for snap_dir in /snap/*kernel*/current /snap/*-kernel/current; do
         [ -d "$snap_dir" ] || continue
-        local name=$(echo "$snap_dir" | cut -d/ -f3)
-        if [ -d "/snap/${name}/current" ]; then
-            log_info "Found kernel snap by name pattern: ${name}"
-            echo "$name"
-            return 0
-        fi
+        local name="${snap_dir#/snap/}"
+        name="${name%/current}"
+        log_info "Found kernel snap by name pattern: ${name}"
+        echo "$name"
+        return 0
     done
 
     log_error "Could not auto-detect kernel snap"

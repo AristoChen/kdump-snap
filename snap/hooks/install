@@ -11,7 +11,7 @@ set -eu
 mkdir -p "${SNAP_COMMON}/logs"
 mkdir -p "${SNAP_COMMON}/kdump"
 
-# Warn early if the gadget did not reserve crashkernel memory — without it,
+# Warn early if the gadget did not reserve crashkernel memory. Without it,
 # the daemon cannot load a crash kernel.
 if [ -r /proc/cmdline ]; then
     if ! grep -q "crashkernel=" /proc/cmdline; then

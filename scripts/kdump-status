@@ -70,11 +70,8 @@ echo "--- Kernel Snap ---"
 kernel_snap=$(get_kernel_snap 2>/dev/null) && {
     status_ok "Kernel snap detected: ${kernel_snap}"
 
-    # Get revision
-    if [ -L "/snap/${kernel_snap}/current" ]; then
-        revision=$(readlink "/snap/${kernel_snap}/current" | xargs basename)
+    revision=$(get_kernel_snap_revision "$kernel_snap" 2>/dev/null) && \
         status_info "Current revision: ${revision}"
-    fi
 
     # Get kernel type
     kernel_info=$(detect_kernel_type "$kernel_snap" 2>/dev/null) && {
