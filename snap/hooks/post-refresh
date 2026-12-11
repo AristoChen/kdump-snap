@@ -1,9 +1,10 @@
 #!/bin/sh
-# post-refresh hook: snapd restarts the daemon after a refresh, which
-# reloads the crash kernel with any updated initrd.
+# post-refresh hook: the refresh may ship a new initrd, so ask the daemon,
+# which snapd starts after this hook, to reload the crash kernel.
 set -eu
 
 LIB_DIR="${SNAP}/scripts/lib"
 . "${LIB_DIR}/logging.sh"
 
 log_info "post-refresh hook: kdump snap refreshed"
+touch "${SNAP_COMMON}/reload-requested"

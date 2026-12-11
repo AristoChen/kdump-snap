@@ -28,6 +28,9 @@ fi
 KDUMP_WORK_DIR="${SNAP_COMMON:-/tmp}/kdump"
 KDUMP_CONFIG="${SNAP_COMMON:-/etc}/kdump.conf"
 KDUMP_CMDLINE="${KDUMP_CMDLINE:-maxcpus=1 irqpoll reset_devices nosmp}"
+# Created by the configure and post-refresh hooks: settings or the initrd
+# changed, so the loaded crash kernel is stale even if the kernel snap is not.
+KDUMP_RELOAD_MARKER="${SNAP_COMMON:-/tmp}/reload-requested"
 
 # Load config file if exists
 load_config() {
@@ -172,6 +175,11 @@ main() {
 
     log_info "Kernel type: ${kernel_type}, path: ${kernel_path}"
 
+    if [ -e "${KDUMP_RELOAD_MARKER}" ]; then
+        log_info "Reload requested (settings changed or kdump snap refreshed)"
+        force_reload="true"
+    fi
+
     # Check if kernel snap has changed
     if [ "$force_reload" != "true" ]; then
         if ! check_kernel_changed "$kernel_snap"; then
@@ -226,6 +234,7 @@ main() {
 
     # Save kernel state for change detection
     save_kernel_state "$kernel_snap"
+    rm -f "${KDUMP_RELOAD_MARKER}"
 
     log_info "kdump completed successfully"
 }
