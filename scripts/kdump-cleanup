@@ -3,9 +3,9 @@
 #
 # Policies are applied in order; each pass may delete dumps before
 # the next policy runs:
-#   1. max-age-days  – remove dumps older than N days (default: 30)
-#   2. max-count     – keep only the N most recent dumps (default: 5)
-#   3. max-size-mb   – delete oldest dumps until total size < N MB (default: 1024)
+#   1. max-age-days: remove dumps older than N days (default: 30)
+#   2. max-count:    keep only the N most recent dumps (default: 5)
+#   3. max-size-mb:  delete oldest dumps until total size < N MB (default: 1024)
 #
 # Usage:
 #   kdump-cleanup [--dry-run]
@@ -16,6 +16,13 @@
 #   snap set kdump retention.max-size-mb=1024
 #
 set -eu
+
+# Cleanup needs to mount/unmount the dump partition and delete files
+# owned by root, so refuse to run unless we already have root.
+if [ "$(id -u)" != "0" ]; then
+    echo "Error: kdump.cleanup must be run as root. Use: sudo kdump.cleanup" >&2
+    exit 1
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LIB_DIR="${SNAP:-$SCRIPT_DIR}/scripts/lib"
@@ -33,15 +40,9 @@ LOG_FILE="${LOG_DIR}/kdump-cleanup.log"
 DRY_RUN=0
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=1
 
-# Print size of a directory in MB (integer)
-dir_size_mb() {
-    du -sm "$1" 2>/dev/null | cut -f1
-}
-
-# Print total size of all dumps in MB
+# Print total size of all dumps in MB (integer)
 total_size_mb() {
-    local dump_root="$1"
-    du -sm "$dump_root" 2>/dev/null | cut -f1
+    du -sm "$1" 2>/dev/null | cut -f1
 }
 
 # Age of a directory in days (integer, rounded down)
@@ -67,15 +68,19 @@ list_dumps_newest_first() {
         | awk '{print $2}'
 }
 
-# Remove a dump directory (respects DRY_RUN)
+# Remove a dump directory (respects DRY_RUN). Rm failures are downgraded
+# to a warning: a read-only mount or a single stuck file should not abort
+# the whole cleanup pass and fail the systemd unit.
 remove_dump() {
     local dir="$1"
     local reason="$2"
     if [ "$DRY_RUN" = "1" ]; then
         log_info "cleanup: [dry-run] would remove $(basename "$dir") ($reason)"
-    else
-        log_info "cleanup: removing $(basename "$dir") ($reason)"
-        rm -rf "$dir"
+        return 0
+    fi
+    log_info "cleanup: removing $(basename "$dir") ($reason)"
+    if ! rm -rf "$dir" 2>/dev/null; then
+        log_warn "cleanup: failed to remove $(basename "$dir") (read-only fs or busy?)"
     fi
 }
 
@@ -134,9 +139,11 @@ resolve_partition() {
 }
 
 mount_seed() {
-    # Check if the configured partition is already mounted by the OS
+    # Check if the configured partition is already mounted by the OS.
+    # Take the first match: under snap confinement the same partition
+    # often shows up under several bind-mount paths.
     local existing
-    existing=$(findmnt -S "$DUMP_PARTITION" -o TARGET -n 2>/dev/null || true)
+    existing=$(findmnt -S "$DUMP_PARTITION" -o TARGET -n 2>/dev/null | head -n1 || true)
     if [ -n "$existing" ]; then
         log_info "cleanup: $DUMP_PARTITION already mounted at $existing"
         DUMP_ROOT="${existing}${DUMP_PATH}"
@@ -236,32 +243,21 @@ policy_max_size() {
         return 0
     fi
 
-    # Delete oldest first until we are under the limit
-    # Reverse the list (oldest first) by reading newest-first into a temp file
-    local tmp_list
-    tmp_list=$(mktemp)
-    list_dumps_newest_first "$dump_root" > "$tmp_list"
-
-    # Collect in reverse order (oldest first) using line count trick
-    local total_lines
-    total_lines=$(wc -l < "$tmp_list")
-    local line=$total_lines
-
-    while [ "$line" -ge 1 ]; do
-        current_mb=$(total_size_mb "$dump_root")
-        if [ "$current_mb" -le "$MAX_SIZE_MB" ]; then
-            break
-        fi
-
-        local dir
-        dir=$(sed -n "${line}p" "$tmp_list")
-        if [ -n "$dir" ] && [ -d "$dir" ]; then
-            remove_dump "$dir" "size=${current_mb}MB > max=${MAX_SIZE_MB}MB"
-        fi
-        line=$((line - 1))
-    done
-
-    rm -f "$tmp_list"
+    # Delete oldest first until we are under the limit. Iterate by mtime
+    # ascending: same find/sort as list_dumps_newest_first but without -r.
+    find "$dump_root" -mindepth 1 -maxdepth 1 -type d \
+        -exec stat -c '%Y %n' {} \; 2>/dev/null \
+        | sort -n \
+        | awk '{print $2}' \
+        | while read -r dir; do
+            current_mb=$(total_size_mb "$dump_root")
+            if [ "$current_mb" -le "$MAX_SIZE_MB" ]; then
+                break
+            fi
+            if [ -d "$dir" ]; then
+                remove_dump "$dir" "size=${current_mb}MB > max=${MAX_SIZE_MB}MB"
+            fi
+        done
 
     current_mb=$(total_size_mb "$dump_root")
     log_info "cleanup: [policy:max-size] done, usage now: ${current_mb} MB"
@@ -287,6 +283,17 @@ main() {
         umount_seed
         exit 0
     fi
+
+    # Ubuntu Core mounts ubuntu-seed read-only on normal boot, so cleanup
+    # cannot delete dumps that the initrd wrote at crash time. Probe with a
+    # touch and skip cleanly if the mount is read-only.
+    local _probe="${DUMP_ROOT%/}/.kdump-write-test-$$"
+    if ! touch "$_probe" 2>/dev/null; then
+        log_warn "cleanup: $DUMP_ROOT is read-only, skipping (dumps will accumulate)"
+        umount_seed
+        exit 0
+    fi
+    rm -f "$_probe" 2>/dev/null
 
     # Count existing dumps
     local dump_count
