@@ -63,6 +63,47 @@ check_prerequisites() {
     fi
 }
 
+# Print the little-endian unsigned integer of $3 bytes at offset $2 of file $1
+read_le() {
+    od -An -tu"$3" --endian=little -j "$2" -N "$3" "$1" | tr -d ' '
+}
+
+# Copy the kernel out of a unified kernel image (UKI) such as pc-kernel's
+# kernel.efi. kexec-tools only reads UKIs from 2.0.31 (core24 ships 2.0.28),
+# but the kernel sits unchanged in the UKI's PE section ".linux".
+extract_uki_kernel() {
+    local uki="$1"
+    local out="$2"
+    local pe sections section i name size offset
+
+    log_info "Extracting kernel from UKI: ${uki}"
+
+    # The PE header offset is at 0x3c; the section table follows the
+    # optional header, whose size is in the COFF header.
+    pe=$(read_le "$uki" 60 4)
+    sections=$(read_le "$uki" $((pe + 6)) 2)
+    section=$((pe + 24 + $(read_le "$uki" $((pe + 20)) 2)))
+
+    i=0
+    while [ "$i" -lt "$sections" ]; do
+        name=$(dd if="$uki" bs=1 skip="$section" count=8 2>/dev/null | tr -d '\0')
+        if [ "$name" = ".linux" ]; then
+            # VirtualSize is the exact length; SizeOfRawData can be padded,
+            # and trailing bytes would break the kernel's signature check.
+            size=$(read_le "$uki" $((section + 8)) 4)
+            offset=$(read_le "$uki" $((section + 20)) 4)
+            dd if="$uki" of="$out" bs=1M iflag=skip_bytes,count_bytes \
+                skip="$offset" count="$size" 2>/dev/null ||
+                die "Failed to extract kernel from UKI"
+            return 0
+        fi
+        section=$((section + 40))
+        i=$((i + 1))
+    done
+
+    die "No .linux section in UKI: ${uki}"
+}
+
 # Extract kernel and DTB from FIT image
 extract_fit_image() {
     local fit_path="$1"
@@ -211,6 +252,10 @@ main() {
             ;;
         image)
             final_dtb=$(find_dtb "$kernel_snap") || true
+            ;;
+        uki)
+            extract_uki_kernel "$kernel_path" "${KDUMP_WORK_DIR}/vmlinuz"
+            final_kernel="${KDUMP_WORK_DIR}/vmlinuz"
             ;;
         bzimage)
             : # x86, no DTB needed

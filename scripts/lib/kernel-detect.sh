@@ -61,7 +61,8 @@ detect_kernel_snap() {
             snapd|core*|bare|kdump) continue ;;
         esac
 
-        if [ -f "${snap_dir}/kernel.img" ] || \
+        if [ -f "${snap_dir}/kernel.efi" ] || \
+           [ -f "${snap_dir}/kernel.img" ] || \
            [ -f "${snap_dir}/Image" ] || \
            [ -f "${snap_dir}/vmlinuz" ] || \
            [ -f "${snap_dir}/bzImage" ]; then
@@ -122,7 +123,7 @@ get_kernel_snap() {
 }
 
 # Detect kernel image type and path
-# Returns: fit|image|bzimage and the path
+# Returns: fit|image|uki|bzimage and the path
 detect_kernel_type() {
     local kernel_snap="$1"
     local snap_path="/snap/${kernel_snap}/current"
@@ -150,12 +151,14 @@ detect_kernel_type() {
         return 0
     fi
 
-    # Check for x86 bzImage/vmlinuz
+    # Unified kernel image (UKI), as in pc-kernel. The loader extracts the
+    # kernel from it.
     if [ -f "${snap_path}/kernel.efi" ]; then
-        echo "bzimage:${snap_path}/kernel.efi"
+        echo "uki:${snap_path}/kernel.efi"
         return 0
     fi
 
+    # Check for x86 bzImage/vmlinuz
     if [ -f "${snap_path}/vmlinuz" ]; then
         echo "bzimage:${snap_path}/vmlinuz"
         return 0
