@@ -163,7 +163,8 @@ mount_seed() {
     local fstype opts
     fstype=$(blkid -o value -s TYPE "$dev" 2>/dev/null || true)
     case "$fstype" in
-        vfat|fat|msdos) opts="rw,flush,umask=022" ;;
+        # Same options as initrd/init, which explains the iocharset.
+        vfat|fat|msdos) opts="rw,flush,umask=022,iocharset=cp437" ;;
         ext4|ext3|ext2|xfs|btrfs) opts="rw,noatime" ;;
         *) opts="rw" ;;
     esac

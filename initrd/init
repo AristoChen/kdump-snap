@@ -96,7 +96,10 @@ get_mount_opts() {
 
   case "$fstype" in
     vfat|fat|msdos)
-      echo "rw,flush,umask=022"
+      # The default iocharset (iso8859-1) is a module on Ubuntu kernels, and
+      # this initrd has no modules. vfat already needs cp437 for its default
+      # codepage, so using it as the iocharset adds no new requirement.
+      echo "rw,flush,umask=022,iocharset=cp437"
       ;;
     ext4|ext3|ext2)
       echo "rw,noatime"
