@@ -132,17 +132,15 @@ detect_kernel_type() {
         return 1
     fi
 
-    # Check for FIT image (common on ARM embedded)
+    # kernel.img is a FIT on U-Boot boards but a plain kernel on the
+    # Raspberry Pi, whose firmware boots it directly. A FIT is a device
+    # tree blob, so the DTB magic number tells them apart.
     if [ -f "${snap_path}/kernel.img" ]; then
-        # Verify it's actually a FIT image
-        if command -v dumpimage >/dev/null 2>&1; then
-            if dumpimage -l "${snap_path}/kernel.img" >/dev/null 2>&1; then
-                echo "fit:${snap_path}/kernel.img"
-                return 0
-            fi
+        if [ "$(head -c4 "${snap_path}/kernel.img" | od -An -tx1 | tr -d ' ')" = "d00dfeed" ]; then
+            echo "fit:${snap_path}/kernel.img"
+        else
+            echo "image:${snap_path}/kernel.img"
         fi
-        # Assume FIT if dumpimage not available
-        echo "fit:${snap_path}/kernel.img"
         return 0
     fi
 
