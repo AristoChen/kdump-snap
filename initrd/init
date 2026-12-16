@@ -10,6 +10,13 @@ mount -t devtmpfs devtmpfs /dev
 
 echo "kdump: Crash kernel booted, capturing dump..."
 
+# Storage driver modules that load-crash-kernel.sh appended, in load order
+if [ -f /modules/order ]; then
+  while read -r m; do
+    insmod "/modules/$m" || echo "kdump: WARN - could not load module $m"
+  done < /modules/order
+fi
+
 sleep 1
 
 mkdir -p /mnt
@@ -97,8 +104,8 @@ get_mount_opts() {
   case "$fstype" in
     vfat|fat|msdos)
       # The default iocharset (iso8859-1) is a module on Ubuntu kernels, and
-      # this initrd has no modules. vfat already needs cp437 for its default
-      # codepage, so using it as the iocharset adds no new requirement.
+      # this initrd only has storage modules. vfat already needs cp437 for its
+      # default codepage, so using it as the iocharset adds no new requirement.
       echo "rw,flush,umask=022,iocharset=cp437"
       ;;
     ext4|ext3|ext2)
@@ -174,7 +181,14 @@ try_mount_device() {
 
 # Try to mount the configured dump target partition
 mount_target() {
-  local dev
+  local dev i=0
+
+  # Disks show up a few seconds after their drivers load (NVMe resets the
+  # controller, usb-storage waits a second before scanning)
+  while ! resolve_partition "$KDUMP_PARTITION" >/dev/null && [ "$i" -lt 30 ]; do
+    i=$((i + 1))
+    sleep 1
+  done
 
   # Method 1: Resolve the configured partition specifier
   dev=$(resolve_partition "$KDUMP_PARTITION") && {

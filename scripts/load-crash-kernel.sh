@@ -140,6 +140,64 @@ extract_fit_image() {
     fi
 }
 
+# Ubuntu kernels build most storage drivers (NVMe, AHCI, USB, eMMC) as
+# modules, and the crash kernel has nowhere to load them from. Write to $3 the
+# kdump initrd with a second archive appended: the modules of the drivers
+# between dump partition $2 and the root of the device tree, with their
+# dependencies, from kernel snap $1. init loads them in modules/order.
+add_storage_modules() {
+    local kernel_snap="$1"
+    local partition="$2"
+    local out="$3"
+    local root="${KDUMP_WORK_DIR}/initrd-modules"
+    local dev p f m depfile names="" loaded=""
+
+    case "$partition" in
+        /dev/*) dev="$partition" ;;
+        *) dev=$(findfs "$partition" 2>/dev/null) || dev="" ;;
+    esac
+    if [ -b "$dev" ]; then
+        p=$(readlink -f "/sys/class/block/${dev##*/}")
+        while [ -n "$p" ]; do
+            [ -e "$p/driver/module" ] && names="$names $(basename "$(readlink -f "$p/driver/module")")"
+            p="${p%/*}"
+        done
+    else
+        log_warn "Dump partition ${partition} not found, so the crash kernel gets no storage modules"
+    fi
+
+    # Built-in drivers are not in modules.dep. A module's line there lists all
+    # of its dependencies, which load in reverse order.
+    set -- "/snap/${kernel_snap}/current/modules/"*/modules.dep
+    depfile="$1"
+    [ -f "$depfile" ] || depfile=/dev/null
+    rm -rf "$root"
+    mkdir -p "$root/modules"
+    for f in $(awk -v names="$names" '
+        function emit(x) { if (!(x in seen)) { seen[x] = 1; print x } }
+        { m = $1; sub(/:$/, "", m); sub(/.*\//, "", m); sub(/\.ko.*/, "", m); gsub(/-/, "_", m); dep[m] = $0 }
+        END {
+            n = split(names, want, " ")
+            for (i = 1; i <= n; i++) if (want[i] in dep) {
+                k = split(dep[want[i]], f, " "); sub(/:$/, "", f[1])
+                for (j = k; j > 1; j--) emit(f[j])
+                emit(f[1])
+            }
+        }' "$depfile"); do
+        # busybox insmod cannot read zstd-compressed modules
+        m=$(basename "${f%.zst}")
+        case "$f" in
+            *.zst) zstd -dqc "${depfile%/*}/$f" ;;
+            *) cat "${depfile%/*}/$f" ;;
+        esac > "$root/modules/$m" || die "Failed to copy module ${f}"
+        echo "$m" >> "$root/modules/order"
+        loaded="$loaded $m"
+    done
+    log_info "Storage modules for ${partition}:${loaded:- none}"
+
+    (cd "$root" && find modules | cpio -o -H newc --quiet) | gzip | cat "${KDUMP_INITRD}" - > "$out"
+}
+
 # Load crash kernel using kexec
 load_crash_kernel() {
     local kernel_path="$1"
@@ -274,8 +332,10 @@ main() {
     local cmdline_with_target="${KDUMP_CMDLINE} kdump.partition=${dump_partition} kdump.path=${dump_path} kdump.level=${dump_level}"
     log_info "Dump target: partition=${dump_partition} path=${dump_path} level=${dump_level}"
 
+    add_storage_modules "$kernel_snap" "$dump_partition" "${KDUMP_WORK_DIR}/initrd.img"
+
     # Load the crash kernel
-    load_crash_kernel "$final_kernel" "$final_dtb" "${KDUMP_INITRD}" "${cmdline_with_target}"
+    load_crash_kernel "$final_kernel" "$final_dtb" "${KDUMP_WORK_DIR}/initrd.img" "${cmdline_with_target}"
 
     # Save kernel state for change detection
     save_kernel_state "$kernel_snap"

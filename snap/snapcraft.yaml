@@ -88,12 +88,15 @@ parts:
       lib/logging.sh: scripts/lib/logging.sh
       lib/kernel-detect.sh: scripts/lib/kernel-detect.sh
 
-  # kexec and u-boot tools
+  # kexec and u-boot tools, plus cpio and zstd to append the storage
+  # modules to the crash initrd
   tools:
     plugin: nil
     stage-packages:
       - kexec-tools
       - u-boot-tools
+      - cpio
+      - zstd
     organize:
       usr/sbin/kexec: bin/kexec
       usr/bin/dumpimage: bin/dumpimage
@@ -128,7 +131,7 @@ parts:
       # Note: blkid and od are needed for filesystem type detection
       for cmd in sh mount umount cat dd sleep echo mkdir sync ls cp mv rm \
                  mknod dmesg reboot poweroff grep head tail tr cut \
-                 blkid findfs od uname; do
+                 blkid findfs od uname insmod; do
         ln -sf busybox "$WORK/bin/$cmd"
       done
 
