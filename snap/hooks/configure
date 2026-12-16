@@ -24,7 +24,6 @@ snap_get() {
 log_info "configure hook: processing configuration"
 
 kernel_snap=$(snap_get kernel-snap "")
-crashkernel=$(snap_get crashkernel 256M)
 dump_level=$(snap_get dump-level 31)
 extra_cmdline=$(snap_get extra-cmdline "")
 dump_partition=$(snap_get dump-partition LABEL=ubuntu-seed)
@@ -40,10 +39,33 @@ case "$dump_level" in
     *) echo "dump-level must be an integer from 0 to 31, got '${dump_level}'" >&2; exit 1 ;;
 esac
 
+reject() { echo "$1, got '$2'" >&2; exit 1; }
+
+# dump-path and dump-partition also go on the crash kernel command line,
+# which is split on whitespace. The crash kernel has no udev or device
+# mapper, so only /dev/<name> device nodes exist there. dump-path must not
+# be the partition root: cleanup deletes old dumps from that directory.
+case "$dump_path" in
+    *[[:space:]]*|*/.|*/./*|*/..|*/../*) reject "dump-path cannot contain whitespace or a '.' or '..' directory" "$dump_path" ;;
+    /*[!/]*) ;;
+    *) reject "dump-path must be a directory below the partition root, such as /kdump" "$dump_path" ;;
+esac
+case "$dump_partition" in
+    *[[:space:]]*|/dev/*/*) reject "dump-partition must be LABEL=<label>, UUID=<uuid> or /dev/<name>" "$dump_partition" ;;
+    LABEL=?*|UUID=?*|/dev/?*) ;;
+    *) reject "dump-partition must be LABEL=<label>, UUID=<uuid> or /dev/<name>" "$dump_partition" ;;
+esac
+for setting in "retention.max-count=$retention_max_count" \
+               "retention.max-age-days=$retention_max_age_days" \
+               "retention.max-size-mb=$retention_max_size_mb"; do
+    case "${setting#*=}" in
+        *[!0-9]*) reject "${setting%%=*} must be a whole number" "${setting#*=}" ;;
+    esac
+done
+
 # Write resolved values back so defaults are visible via `snap get`,
 # and so cleared values fall back to defaults on the next run.
 snapctl set kernel-snap="$kernel_snap"
-snapctl set crashkernel="$crashkernel"
 snapctl set dump-level="$dump_level"
 snapctl set extra-cmdline="$extra_cmdline"
 snapctl set dump-partition="$dump_partition"
@@ -54,7 +76,6 @@ snapctl set retention.max-size-mb="$retention_max_size_mb"
 
 new_props=$(cat <<EOF
 kernel-snap=${kernel_snap}
-crashkernel=${crashkernel}
 dump-level=${dump_level}
 extra-cmdline=${extra_cmdline}
 dump-partition=${dump_partition}
@@ -71,7 +92,6 @@ cat > "${CONFIG_FILE}" <<EOF
 # Edit via: snap set kdump <key>=<value>
 
 KDUMP_KERNEL_SNAP="${kernel_snap}"
-KDUMP_CRASHKERNEL="${crashkernel}"
 KDUMP_DUMP_LEVEL="${dump_level}"
 KDUMP_EXTRA_CMDLINE="${extra_cmdline}"
 KDUMP_CMDLINE="maxcpus=1 irqpoll reset_devices nosmp ${extra_cmdline}"
