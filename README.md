@@ -5,7 +5,7 @@ A kernel crash dump (kdump) snap for Ubuntu Core. Captures kernel memory dumps w
 ## Features
 
 - **Auto-detection**: Automatically detects the kernel snap (no hardcoded kernel names)
-- **Refresh handling**: Monitors for kernel snap updates and reloads the crash kernel automatically
+- **Refresh handling**: Loads the crash kernel at every boot, so it follows kernel snap updates
 - **Multi-platform**: Supports ARM64 (FIT images, raw Image) and x86_64 (bzImage/vmlinuz)
 - **FDE compatible**: Writes crash dumps to ubuntu-seed (unencrypted) partition, compatible with Full Disk Encryption
 - **Minimal footprint**: Uses a tiny initrd with busybox and makedumpfile for efficient capture
@@ -16,8 +16,7 @@ A kernel crash dump (kdump) snap for Ubuntu Core. Captures kernel memory dumps w
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │                      Normal Operation                           │
-│  kdump.daemon loads crash kernel via kexec -p                   │
-│  kdump.watch monitors for kernel snap changes                   │
+│  kdump.daemon loads crash kernel via kexec -p at every boot     │
 └─────────────────────────────────────────────────────────────────┘
                               │
                               ▼ (kernel panic occurs)
@@ -141,7 +140,6 @@ sudo cat /var/snap/kdump/common/logs/kdump.log
 
 # Check daemon status
 sudo snap logs kdump.daemon
-sudo snap logs kdump.watch
 ```
 
 ## Crash Dump Location
@@ -193,7 +191,6 @@ cat /path/to/dmesg.log | less
 kdump/
 ├── scripts/
 │   ├── load-crash-kernel.sh   # Main loader daemon
-│   ├── kdump-watch            # Kernel snap change monitor
 │   ├── kdump-status           # Status command
 │   └── lib/
 │       ├── logging.sh         # Logging utilities

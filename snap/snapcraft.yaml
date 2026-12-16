@@ -7,7 +7,7 @@ description: |
 
   Features:
   - Auto-detects kernel snap (no hardcoded kernel name)
-  - Monitors for kernel snap refreshes and reloads crash kernel
+  - Loads the crash kernel at every boot, so it follows kernel snap refreshes
   - Supports FIT images (ARM embedded) and raw kernel images
   - Configurable dump target: partition (LABEL=, UUID=, /dev/) and path
 
@@ -33,27 +33,19 @@ grade: devel
 confinement: devmode
 
 apps:
-  # Main daemon - loads crash kernel on startup and monitors for changes
+  # Loads the crash kernel at boot and exits. Not restarted on failure,
+  # because a retry fails the same way. Settings changes, snap refreshes
+  # and kdump.reload run it again.
   daemon:
     command: bin/load-crash-kernel.sh
     daemon: simple
-    restart-condition: on-failure
-    restart-delay: 5s
+    restart-condition: never
     # For future strict confinement:
     # plugs:
     #   - kernel-module-control
     #   - hardware-observe
     #   - mount-observe
     #   - block-devices
-
-  # Background watcher for kernel snap changes
-  watch:
-    command: bin/kdump-watch
-    daemon: simple
-    restart-condition: on-failure
-    restart-delay: 10s
-    after:
-      - daemon
 
   # Status command
   status:
@@ -82,7 +74,6 @@ parts:
     source: scripts
     organize:
       load-crash-kernel.sh: bin/load-crash-kernel.sh
-      kdump-watch: bin/kdump-watch
       kdump-status: bin/kdump-status
       kdump-cleanup: bin/kdump-cleanup
       lib/logging.sh: scripts/lib/logging.sh

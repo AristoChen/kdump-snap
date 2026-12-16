@@ -90,8 +90,6 @@ detect_kernel_snap() {
 # Get kernel snap with caching
 # Uses cache file to avoid repeated detection
 get_kernel_snap() {
-    local force_refresh="${1:-false}"
-
     # Check if user has configured a specific kernel snap
     if [ -n "${KDUMP_KERNEL_SNAP:-}" ]; then
         log_debug "Using configured kernel snap: ${KDUMP_KERNEL_SNAP}"
@@ -99,8 +97,8 @@ get_kernel_snap() {
         return 0
     fi
 
-    # Check cache unless force refresh
-    if [ "$force_refresh" != "true" ] && [ -f "${KERNEL_SNAP_CACHE}" ]; then
+    # Check cache
+    if [ -f "${KERNEL_SNAP_CACHE}" ]; then
         local cached_snap=$(cat "${KERNEL_SNAP_CACHE}")
         # Verify cached snap still exists
         if [ -d "/snap/${cached_snap}/current" ]; then
