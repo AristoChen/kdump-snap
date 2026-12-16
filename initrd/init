@@ -244,9 +244,11 @@ CINFO
     if /usr/bin/makedumpfile -c -d "$KDUMP_LEVEL" /proc/vmcore "$CRASH_DIR/vmcore.dump" 2>"$CRASH_DIR/makedumpfile.log"; then
       echo "kdump: vmcore captured successfully"
     else
-      echo "kdump: makedumpfile failed, trying raw capture..."
-      # Fallback: raw copy (may be large)
-      dd if=/proc/vmcore of="$CRASH_DIR/vmcore.raw" bs=1M 2>/dev/null || true
+      # No raw copy of /proc/vmcore instead: it is as large as RAM and would
+      # fill the partition. A partial dump is useless, so free its space for
+      # the kernel log; makedumpfile.log says what went wrong.
+      echo "kdump: ERROR - makedumpfile failed, see makedumpfile.log"
+      rm -f "$CRASH_DIR/vmcore.dump"
     fi
 
     # Extract dmesg from vmcore
