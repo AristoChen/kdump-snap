@@ -6,8 +6,8 @@ A kernel crash dump (kdump) snap for Ubuntu Core. Captures kernel memory dumps w
 
 - **Auto-detection**: Automatically detects the kernel snap (no hardcoded kernel names)
 - **Refresh handling**: Loads the crash kernel at every boot, so it follows kernel snap updates
-- **Multi-platform**: Supports ARM64 (FIT images, raw Image) and x86_64 (bzImage/vmlinuz)
-- **FDE compatible**: Writes crash dumps to ubuntu-seed (unencrypted) partition, compatible with Full Disk Encryption
+- **Multi-platform**: Built for amd64 and arm64. Loads pc-kernel's `kernel.efi`, FIT images and raw `Image` or bzImage kernels (see [Supported Platforms](#supported-platforms))
+- **FDE compatible**: Writes crash dumps to ubuntu-seed (unencrypted) partition, so the crash kernel needs no encryption keys. Not yet usable with TPM-backed encryption, which needs Secure Boot (see [Supported Platforms](#supported-platforms))
 - **Minimal footprint**: Uses a tiny initrd with busybox and makedumpfile for efficient capture
 - **Compressed dumps**: Uses makedumpfile with filtering and compression to minimize dump size
 
@@ -179,11 +179,19 @@ cat /path/to/dmesg.log | less
 
 ## Supported Platforms
 
+The snap is built for amd64 and arm64.
+
 | Platform | Kernel Format | Status |
 |----------|---------------|--------|
-| ARM64 (FIT image) | kernel.img | ✅ Tested |
-| ARM64 (raw Image) | Image + DTB | ✅ Supported |
-| x86_64 | vmlinuz/bzImage | ✅ Supported |
+| amd64 (pc-kernel) | kernel.efi (UKI) | ✅ Tested without Secure Boot, ❌ blocked by Secure Boot |
+| arm64 (generic pc-kernel) | kernel.efi (UKI) | ✅ Tested without Secure Boot, ❌ blocked by Secure Boot |
+| arm64 (FIT image) | kernel.img | ✅ Tested |
+| arm64 (raw Image, such as the Raspberry Pi) | Image or kernel.img, with a DTB | Untested |
+| amd64 (other kernel snaps) | vmlinuz/bzImage | Untested |
+
+The pc-kernel rows were tested with `tests/qemu-crash.sh`: a full crash capture on Ubuntu Core 24 in QEMU, with cdimage's dangerous-stable images (pc-kernel revision 1803 on amd64, 1804 on arm64).
+
+Secure Boot blocks kdump on both pc-kernel platforms today. Under Secure Boot the kernel only loads signed crash kernels, and the kernel inside pc-kernel's `kernel.efi` is unsigned. On arm64 the kernel is also built without `CONFIG_KEXEC_IMAGE_VERIFY_SIG`, so it refuses signed ones too. `kdump.log` then shows `Failed to load crash kernel: kexec_file_load failed: ...`. Ubuntu Core only encrypts the disk with the TPM when Secure Boot is on, so this also rules out every device that uses that encryption. Fixing it needs a signed kernel in pc-kernel and, on arm64, that kernel option.
 
 ## Architecture
 
