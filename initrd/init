@@ -43,23 +43,11 @@ KDUMP_LEVEL="${KDUMP_LEVEL:-31}"
 
 echo "kdump: dump target: partition=${KDUMP_PARTITION} path=${KDUMP_PATH} level=${KDUMP_LEVEL}"
 
-# Detect filesystem type for a device
-# Uses blkid if available, falls back to magic number detection
+# Detect filesystem type for a device from its magic numbers
+# (busybox has no blkid applet)
 detect_fstype() {
   local dev="$1"
 
-  # Method 1: Try blkid (busybox applet)
-  if command -v blkid >/dev/null 2>&1; then
-    local fstype
-    fstype=$(blkid -o value -s TYPE "$dev" 2>/dev/null) || true
-    if [ -n "$fstype" ]; then
-      echo "$fstype"
-      return 0
-    fi
-  fi
-
-  # Method 2: Read filesystem magic numbers
-  # This works even without blkid
   if [ -r "$dev" ]; then
     # Read first 4KB for magic detection
     local magic

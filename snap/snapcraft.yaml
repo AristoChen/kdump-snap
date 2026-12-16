@@ -119,10 +119,10 @@ parts:
       chmod +x "$WORK/bin/busybox"
 
       # Minimal applets we need (all symlink to busybox)
-      # Note: blkid and od are needed for filesystem type detection
+      # Note: od is needed for filesystem type detection
       for cmd in sh mount umount cat dd sleep echo mkdir sync ls cp mv rm \
                  mknod dmesg reboot poweroff grep head tail tr cut \
-                 blkid findfs od uname insmod; do
+                 findfs od uname insmod; do
         ln -sf busybox "$WORK/bin/$cmd"
       done
 
