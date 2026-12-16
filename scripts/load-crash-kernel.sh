@@ -220,11 +220,14 @@ load_crash_kernel() {
         set -- "$@" --dtb="${dtb_path}"
     fi
 
-    if kexec "$@" "${kernel_path}"; then
+    # Keep kexec's own error, which says why the kernel refused the load
+    # (for example Secure Boot), in kdump.log and not only in the journal.
+    local out
+    if out=$(kexec "$@" "${kernel_path}" 2>&1); then
         log_info "Crash kernel loaded successfully"
         return 0
     else
-        log_error "Failed to load crash kernel"
+        log_error "Failed to load crash kernel${out:+: $out}"
         return 1
     fi
 }
