@@ -32,6 +32,12 @@ description: |
 grade: devel
 confinement: devmode
 
+# Each platform builds only on its own architecture: the kdump-initrd part
+# copies the build machine's busybox and makedumpfile into the initrd.
+platforms:
+  amd64:
+  arm64:
+
 apps:
   # Loads the crash kernel at boot and exits. Not restarted on failure,
   # because a retry fails the same way. Settings changes, snap refreshes
