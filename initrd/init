@@ -1,7 +1,11 @@
 #!/bin/sh
-set -eu
+# PID 1 of the crash kernel. If it exits, the crash kernel panics, and with
+# no panic= timeout it hangs instead of rebooting. So every step is best
+# effort (no set -e), and any exit, even from an error, reboots.
+set -u
 
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+trap 'sync; umount /mnt 2>/dev/null; echo b > /proc/sysrq-trigger; reboot -f' EXIT
 
 # Mount essential filesystems
 mount -t proc proc /proc
