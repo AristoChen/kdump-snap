@@ -40,9 +40,21 @@ LOG_FILE="${LOG_DIR}/kdump-cleanup.log"
 DRY_RUN=0
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=1
 
+# Crash dump directories directly under $1, as "mtime path" lines.
+# initrd/init names each one after the crash kernel's boot_id (32 hex
+# digits). Anything else is left alone: dump-path may point at a
+# directory that holds other data.
+list_dumps() {
+    find "$1" -mindepth 1 -maxdepth 1 -type d \
+        -regextype posix-extended -regex '.*/[0-9a-fA-F]{32}' \
+        -exec stat -c '%Y %n' {} \; 2>/dev/null
+}
+
 # Print total size of all dumps in MB (integer)
 total_size_mb() {
-    du -sm "$1" 2>/dev/null | cut -f1
+    local total
+    total=$(list_dumps "$1" | awk '{print $2}' | xargs -r du -smc 2>/dev/null | tail -n1 | cut -f1)
+    echo "${total:-0}"
 }
 
 # Age of a directory in days (integer, rounded down)
@@ -60,12 +72,7 @@ dir_age_days() {
 
 # List crash dump directories sorted newest-first
 list_dumps_newest_first() {
-    local dump_root="$1"
-    # Each crash dump is a directory directly under dump_root
-    find "$dump_root" -mindepth 1 -maxdepth 1 -type d \
-        -exec stat -c '%Y %n' {} \; 2>/dev/null \
-        | sort -rn \
-        | awk '{print $2}'
+    list_dumps "$1" | sort -rn | awk '{print $2}'
 }
 
 # Remove a dump directory (respects DRY_RUN). Rm failures are downgraded
@@ -244,10 +251,9 @@ policy_max_size() {
         return 0
     fi
 
-    # Delete oldest first until we are under the limit. Iterate by mtime
-    # ascending: same find/sort as list_dumps_newest_first but without -r.
-    find "$dump_root" -mindepth 1 -maxdepth 1 -type d \
-        -exec stat -c '%Y %n' {} \; 2>/dev/null \
+    # Delete oldest first until we are under the limit: the same list as
+    # list_dumps_newest_first, in the opposite order.
+    list_dumps "$dump_root" \
         | sort -n \
         | awk '{print $2}' \
         | while read -r dir; do
@@ -298,7 +304,7 @@ main() {
 
     # Count existing dumps
     local dump_count
-    dump_count=$(find "$DUMP_ROOT" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+    dump_count=$(list_dumps "$DUMP_ROOT" | wc -l)
     log_info "cleanup: found ${dump_count} crash dump(s) in $DUMP_ROOT"
 
     if [ "$dump_count" -eq 0 ]; then
