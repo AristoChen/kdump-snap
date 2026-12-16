@@ -171,7 +171,8 @@ try_mount_device() {
   return 1
 }
 
-# Try to mount the configured dump target partition
+# Mount the configured dump partition, and only that one: writing the dump
+# anywhere else could fill a partition the system needs, such as ubuntu-boot.
 mount_target() {
   local dev i=0
 
@@ -182,36 +183,12 @@ mount_target() {
     sleep 1
   done
 
-  # Method 1: Resolve the configured partition specifier
-  dev=$(resolve_partition "$KDUMP_PARTITION") && {
-    if try_mount_device "$dev" /mnt; then
-      return 0
-    fi
-    echo "kdump: WARN - configured partition ($KDUMP_PARTITION -> $dev) could not be mounted"
+  dev=$(resolve_partition "$KDUMP_PARTITION") || {
+    echo "kdump: ERROR - partition $KDUMP_PARTITION not found"
+    return 1
   }
-
-  # Method 2 (fallback): scan well-known first-partition paths.
-  # Only reached if the configured specifier fails (e.g. device not yet enumerated).
-  echo "kdump: falling back to partition discovery"
-  for dev in /dev/mmcblk2p1 /dev/mmcblk1p1 /dev/mmcblk0p1 \
-             /dev/nvme0n1p1 /dev/sda1 /dev/vda1; do
-    if try_mount_device "$dev" /mnt; then
-      return 0
-    fi
-  done
-
-  # Method 3: full scan
-  for dev in /dev/mmcblk*p* /dev/nvme*n*p* /dev/sd*[0-9] /dev/vd*[0-9]; do
-    [ -b "$dev" ] || continue
-    case "$dev" in
-      /dev/mmcblk2p1|/dev/mmcblk1p1|/dev/mmcblk0p1) continue ;;
-      /dev/nvme0n1p1|/dev/sda1|/dev/vda1) continue ;;
-    esac
-    if try_mount_device "$dev" /mnt; then
-      return 0
-    fi
-  done
-
+  try_mount_device "$dev" /mnt && return 0
+  echo "kdump: ERROR - partition $KDUMP_PARTITION ($dev) could not be mounted"
   return 1
 }
 
