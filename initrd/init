@@ -1,7 +1,7 @@
 #!/bin/sh
-# PID 1 of the crash kernel. If it exits, the crash kernel panics, and with
-# no panic= timeout it hangs instead of rebooting. So every step is best
-# effort (no set -e), and any exit, even from an error, reboots.
+# PID 1 of the crash kernel. If it exits, the crash kernel panics and, with
+# panic=-1, reboots at once without syncing the dump. So every step is best
+# effort (no set -e), and any exit, even from an error, syncs and reboots.
 set -u
 
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin

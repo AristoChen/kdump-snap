@@ -94,7 +94,6 @@ cat > "${CONFIG_FILE}" <<EOF
 KDUMP_KERNEL_SNAP="${kernel_snap}"
 KDUMP_DUMP_LEVEL="${dump_level}"
 KDUMP_EXTRA_CMDLINE="${extra_cmdline}"
-KDUMP_CMDLINE="maxcpus=1 irqpoll reset_devices nosmp ${extra_cmdline}"
 KDUMP_DUMP_PARTITION="${dump_partition}"
 KDUMP_DUMP_PATH="${dump_path}"
 KDUMP_RETENTION_MAX_COUNT="${retention_max_count}"

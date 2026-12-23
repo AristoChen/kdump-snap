@@ -27,7 +27,6 @@ fi
 # Configuration (can be overridden via environment or config file)
 KDUMP_WORK_DIR="${SNAP_COMMON:-/tmp}/kdump"
 KDUMP_CONFIG="${SNAP_COMMON:-/etc}/kdump.conf"
-KDUMP_CMDLINE="${KDUMP_CMDLINE:-maxcpus=1 irqpoll reset_devices nosmp}"
 # Created by the configure and post-refresh hooks: settings or the initrd
 # changed, so the loaded crash kernel is stale even if the kernel snap is not.
 KDUMP_RELOAD_MARKER="${SNAP_COMMON:-/tmp}/reload-requested"
@@ -334,7 +333,9 @@ main() {
     local dump_partition="${KDUMP_DUMP_PARTITION:-LABEL=ubuntu-seed}"
     local dump_path="${KDUMP_DUMP_PATH:-/kdump}"
     local dump_level="${KDUMP_DUMP_LEVEL:-31}"
-    local cmdline_with_target="${KDUMP_CMDLINE} kdump.partition=${dump_partition} kdump.path=${dump_path} kdump.level=${dump_level}"
+    # The base options are not in kdump.conf: on a refresh this runs before the
+    # configure hook, so it would load the options of the old snap.
+    local cmdline_with_target="nr_cpus=1 irqpoll reset_devices panic=-1 ${KDUMP_EXTRA_CMDLINE:-} kdump.partition=${dump_partition} kdump.path=${dump_path} kdump.level=${dump_level}"
     log_info "Dump target: partition=${dump_partition} path=${dump_path} level=${dump_level}"
 
     add_storage_modules "$kernel_snap" "$dump_partition" "${KDUMP_WORK_DIR}/initrd.img"
@@ -382,7 +383,6 @@ Options:
 
 Environment variables:
   KDUMP_KERNEL_SNAP   Override auto-detected kernel snap name
-  KDUMP_CMDLINE       Override crash kernel command line
 
 EOF
         exit 0
