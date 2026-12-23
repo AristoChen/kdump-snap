@@ -1,0 +1,114 @@
+name: CI
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install checkbashisms
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends devscripts
+      - name: Check the scripts
+        run: |
+          set -- initrd/init scripts/load-crash-kernel.sh scripts/kdump-* scripts/lib/*.sh snap/hooks/* tests/*.sh
+          for f; do sh -n "$f"; done
+          checkbashisms -f "$@"
+
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    # The Ubuntu release of the snap's base (core24), because --destructive-mode
+    # takes busybox and makedumpfile from the runner
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the snap
+        run: |
+          sudo snap install snapcraft --classic
+          sudo snapcraft pack --destructive-mode
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kdump-${{ matrix.arch }}
+          path: kdump_*.snap
+
+  # Small VMs with different kinds of disks, on the kernels of UC24 and UC26
+  disk-test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        track: [24, 26]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: kdump-amd64
+      - name: Install QEMU and download the snaps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 squashfs-tools binutils fdisk dosfstools mtools makedumpfile
+          sudo chmod 666 /dev/kvm || echo "No KVM, so the VMs will be slow"
+          snap download --basename=core24 core24
+          snap download --basename=kernel --channel=${{ matrix.track }}/stable pc-kernel
+      - name: Crash test
+        run: tests/disk-crash.sh kdump_*.snap kernel.snap core24.snap
+      - name: Full logs
+        if: failure()
+        run: tail -n +1 /tmp/kdump-disks.*/*.log
+
+  # A whole Ubuntu Core 24 system with snapd, in one VM. This needs KVM:
+  # emulated, it would take more than half an hour.
+  ubuntu-core-test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE_URL: https://cdimage.ubuntu.com/ubuntu-core/24/dangerous-stable/20240603.3/ubuntu-core-24-amd64.img.xz
+      IMAGE_SHA256: fde62eb3220d122de40d645fdd814cc7d9b790f06bdce3e1dc3736036848f72f
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: kdump-amd64
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm mtools
+          sudo chmod 666 /dev/kvm
+      - name: Prepare the Ubuntu Core image
+        run: |
+          curl -fsSL --retry 3 -o uc24.img.xz "$IMAGE_URL"
+          echo "$IMAGE_SHA256  uc24.img.xz" | sha256sum -c
+          xz -dT0 uc24.img.xz
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          cat > user.cfg <<EOU
+          #cloud-config
+          datasource_list: [NoCloud, None]
+          users:
+            - name: tester
+              sudo: "ALL=(ALL) NOPASSWD:ALL"
+              ssh_authorized_keys:
+                - $(cat ~/.ssh/id_ed25519.pub)
+          EOU
+          mmd -i uc24.img@@2M ::/data ::/data/etc ::/data/etc/cloud ::/data/etc/cloud/cloud.cfg.d
+          mcopy -i uc24.img@@2M user.cfg ::/data/etc/cloud/cloud.cfg.d/
+      - name: Crash test
+        run: SECURE_BOOT=0 tests/qemu-crash.sh uc24.img kdump_*.snap tester
+      - name: Console of the VM
+        if: failure()
+        run: cat /tmp/kdump-qemu.*/serial.log
