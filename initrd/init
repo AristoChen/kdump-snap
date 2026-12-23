@@ -33,6 +33,7 @@ parse_cmdline_param() {
 
 # Read dump target and level from kernel cmdline (set by load-crash-kernel.sh at boot)
 KDUMP_PARTITION="$(parse_cmdline_param kdump.partition)"
+KDUMP_UUID="$(parse_cmdline_param kdump.uuid)"
 KDUMP_PATH="$(parse_cmdline_param kdump.path)"
 KDUMP_LEVEL="$(parse_cmdline_param kdump.level)"
 
@@ -137,6 +138,33 @@ resolve_partition() {
   return 1
 }
 
+# Print the device of the dump partition. Disks can have other names in this
+# kernel, so for a /dev partition the loader also passes the UUID.
+find_target() {
+  if [ -z "$KDUMP_UUID" ]; then
+    resolve_partition "$KDUMP_PARTITION"
+    return
+  fi
+
+  # findfs reads every disk: one could be a copy, with the same UUID, and a
+  # broken one can block it for minutes. So first run it in a root directory
+  # where the configured device is the only one.
+  if [ -b "$KDUMP_PARTITION" ]; then
+    mkdir -p /one/dev && ln -f /bin/busybox /one/ && cp -af "$KDUMP_PARTITION" /one/dev/
+    chroot /one /busybox findfs "UUID=$KDUMP_UUID" 2>/dev/null && return 0
+  fi
+
+  # If that fails, search all disks, but not in mount_target's first rounds: USB
+  # disks need those to show up, and a bad spot in another partition could hold
+  # up the dump. Use one background process: several of them, stuck on a broken
+  # disk, can block the final sync.
+  if [ "$i" -ge 3 ] && [ ! -e /found ]; then
+    : > /found
+    until findfs "UUID=$KDUMP_UUID" > /found; do sleep 1; done >/dev/null 2>&1 &
+  fi
+  grep . /found 2>/dev/null
+}
+
 # Try to mount a device with auto-detected filesystem
 try_mount_device() {
   local dev="$1"
@@ -178,12 +206,18 @@ mount_target() {
 
   # Disks show up a few seconds after their drivers load (NVMe resets the
   # controller, usb-storage waits a second before scanning)
-  while ! resolve_partition "$KDUMP_PARTITION" >/dev/null && [ "$i" -lt 30 ]; do
+  while ! find_target >/dev/null && [ "$i" -lt 30 ]; do
+    # If the device is there, its UUID has probably changed. Wait 10 s, not 30:
+    # a hardware watchdog can be running, and nothing feeds it here.
+    [ -b "$KDUMP_PARTITION" ] && i=$((i + 2))
     i=$((i + 1))
     sleep 1
   done
 
-  dev=$(resolve_partition "$KDUMP_PARTITION") || {
+  # If no disk has the UUID, use the name: the partition may have been formatted
+  # or replaced since, or be a FAT32 whose UUID busybox cannot read.
+  dev=$(find_target) || dev="$KDUMP_PARTITION"
+  [ -b "$dev" ] || {
     echo "kdump: ERROR - partition $KDUMP_PARTITION not found"
     return 1
   }

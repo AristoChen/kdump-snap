@@ -352,12 +352,24 @@ main() {
     # These are passed via the crash kernel cmdline since the initrd is a sealed
     # environment with no access to snap config at crash time.
     local dump_partition="${KDUMP_DUMP_PARTITION:-LABEL=ubuntu-seed}"
+    # Disks can have other /dev names in the crash kernel, so also pass the UUID
+    # of a /dev partition, unless another partition has it too. Not for RAID or
+    # device mapper: init could find it on one half of a mirror. lsblk asks udev
+    # for the UUIDs: blkid would read every disk, and hang on a broken one.
+    local uuid=""
+    case "$dump_partition" in
+        /dev/md*|/dev/dm-*) ;;
+        /dev/*)
+            uuid=$(blkid -o value -s UUID "$dump_partition") || uuid=""
+            [ "$(lsblk -lno UUID | grep -cx "$uuid")" -le 1 ] || uuid=""
+            ;;
+    esac
     local dump_path="${KDUMP_DUMP_PATH:-/kdump}"
     local dump_level="${KDUMP_DUMP_LEVEL:-31}"
     # The base options are not in kdump.conf: on a refresh this runs before the
     # configure hook, so it would load the options of the old snap.
-    local cmdline_with_target="nr_cpus=1 irqpoll reset_devices panic=-1 ${KDUMP_EXTRA_CMDLINE:-} kdump.partition=${dump_partition} kdump.path=${dump_path} kdump.level=${dump_level}"
-    log_info "Dump target: partition=${dump_partition} path=${dump_path} level=${dump_level}"
+    local cmdline_with_target="nr_cpus=1 irqpoll reset_devices panic=-1 ${KDUMP_EXTRA_CMDLINE:-} kdump.partition=${dump_partition} kdump.uuid=${uuid} kdump.path=${dump_path} kdump.level=${dump_level}"
+    log_info "Dump target: partition=${dump_partition}${uuid:+ uuid=$uuid} path=${dump_path} level=${dump_level}"
 
     add_storage_modules "$kernel_snap" "$dump_partition" "${KDUMP_WORK_DIR}/initrd.img"
 
