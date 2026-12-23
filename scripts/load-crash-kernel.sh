@@ -160,8 +160,9 @@ add_storage_modules() {
         # the block driver, the power sequencer (before Linux 7.0) and, on Intel
         # chips, the pin controller that detects the card.
         case "$dev" in /dev/mmcblk*) names=$(cd /sys/module && echo mmc_block pwrseq_* pinctrl_*) ;; esac
-        # Go from each device to its parent and to its suppliers, such as the
-        # regulator of an SD slot.
+        # Go from each device to its parent, to its suppliers (such as the
+        # regulator of an SD slot) and to the controllers of an NVMe disk, which
+        # is a virtual device if it can have more than one.
         set -- "/sys/class/block/${dev##*/}"
         while [ $# -gt 0 ]; do
             p="$1"
@@ -172,7 +173,7 @@ add_storage_modules() {
             p=$(readlink -e "$p") || continue
             case "$seen " in *" $p "*) continue ;; esac
             seen="$seen $p"
-            set -- "$@" "${p%/*}"
+            set -- "$@" "${p%/*}" "$p"/nvme[0-9]*
             # Suppliers only matter to a device that has a driver.
             [ -e "$p/driver" ] || continue
             # Some suppliers, like many power management chips, leave the work
