@@ -238,7 +238,7 @@ EOF
 check_kernel_changed() {
     local kernel_snap="$1"
 
-    if [ ! -f "${KERNEL_SNAP_STATE}" ]; then
+    if [ ! -s "${KERNEL_SNAP_STATE}" ]; then
         log_debug "No previous kernel state, assuming changed"
         return 0  # Changed (no previous state)
     fi
