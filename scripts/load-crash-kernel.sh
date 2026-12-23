@@ -158,6 +158,8 @@ add_storage_modules() {
     esac
     if [ -b "$dev" ]; then
         p=$(readlink -f "/sys/class/block/${dev##*/}")
+        # sysfs has no module link for the block driver of eMMC and SD cards
+        case "$dev" in /dev/mmcblk*) names="mmc_block" ;; esac
         while [ -n "$p" ]; do
             [ -e "$p/driver/module" ] && names="$names $(basename "$(readlink -f "$p/driver/module")")"
             p="${p%/*}"
