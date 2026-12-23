@@ -141,27 +141,47 @@ extract_fit_image() {
 
 # Ubuntu kernels build most storage drivers (NVMe, AHCI, USB, eMMC) as
 # modules, and the crash kernel has nowhere to load them from. Write to $3 the
-# kdump initrd with a second archive appended: the modules of the drivers
-# between dump partition $2 and the root of the device tree, with their
-# dependencies, from kernel snap $1. init loads them in modules/order.
+# kdump initrd with a second archive appended: the modules from kernel snap $1
+# that the disk with dump partition $2 needs, and their dependencies. init
+# loads them in the order of modules/order.
 add_storage_modules() {
     local kernel_snap="$1"
     local partition="$2"
     local out="$3"
     local root="${KDUMP_WORK_DIR}/initrd-modules"
-    local dev p f m depfile names="" loaded=""
+    local dev p f m depfile names="" seen="" loaded=""
 
     case "$partition" in
         /dev/*) dev="$partition" ;;
         *) dev=$(findfs "$partition" 2>/dev/null) || dev="" ;;
     esac
     if [ -b "$dev" ]; then
-        p=$(readlink -f "/sys/class/block/${dev##*/}")
-        # sysfs has no module link for the block driver of eMMC and SD cards
-        case "$dev" in /dev/mmcblk*) names="mmc_block" ;; esac
-        while [ -n "$p" ]; do
-            [ -e "$p/driver/module" ] && names="$names $(basename "$(readlink -f "$p/driver/module")")"
-            p="${p%/*}"
+        # sysfs has no link to these modules, which eMMC and SD cards can need:
+        # the block driver, the power sequencer (before Linux 7.0) and, on Intel
+        # chips, the pin controller that detects the card.
+        case "$dev" in /dev/mmcblk*) names=$(cd /sys/module && echo mmc_block pwrseq_* pinctrl_*) ;; esac
+        # Go from each device to its parent and to its suppliers, such as the
+        # regulator of an SD slot.
+        set -- "/sys/class/block/${dev##*/}"
+        while [ $# -gt 0 ]; do
+            p="$1"
+            shift
+            # A PCI supplier only matters for power saving, and the Thunderbolt
+            # driver can cut the connection to the disks behind it.
+            case "$p" in */supplier:pci:*) continue ;; esac
+            p=$(readlink -e "$p") || continue
+            case "$seen " in *" $p "*) continue ;; esac
+            seen="$seen $p"
+            set -- "$@" "${p%/*}"
+            # Suppliers only matter to a device that has a driver.
+            [ -e "$p/driver" ] || continue
+            # Some suppliers, like many power management chips, leave the work
+            # to a child device with its own driver. Skip symlinks: a regulator
+            # has one to each device it powers.
+            for m in "$p"/driver/module "$p"/supplier:*/supplier/*/driver/module; do
+                [ ! -L "${m%/driver/module}" ] && m=$(readlink -e "$m") && names="$names ${m##*/}"
+            done
+            set -- "$@" "$p"/supplier:*/supplier
         done
     else
         log_warn "Dump partition ${partition} not found, so the crash kernel gets no storage modules"
