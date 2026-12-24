@@ -129,8 +129,8 @@ sudo snap set kdump dump-path=/kdump
 
 # Retention policy (applied at every boot)
 sudo snap set kdump retention.max-count=5        # keep at most 5 dumps
-sudo snap set kdump retention.max-age-days=30    # delete dumps older than 30 days
-sudo snap set kdump retention.max-size-mb=1024   # cap total dump storage at 1 GB
+sudo snap set kdump retention.max-age-days=30    # delete dumps older than 30 days, even the newest
+sudo snap set kdump retention.max-size-mb=1024   # cap total dump storage at 1 GB, but keep the newest dump
 ```
 
 ### View Logs

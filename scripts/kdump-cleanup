@@ -5,7 +5,8 @@
 # the next policy runs:
 #   1. max-age-days: remove dumps older than N days (default: 30)
 #   2. max-count:    keep only the N most recent dumps (default: 5)
-#   3. max-size-mb:  delete oldest dumps until total size < N MB (default: 1024)
+#   3. max-size-mb:  delete oldest dumps until total size < N MB, but keep the
+#                    newest one (default: 1024)
 #
 # Usage:
 #   kdump-cleanup [--dry-run]
@@ -38,16 +39,22 @@ LOG_FILE="${LOG_DIR}/kdump-cleanup.log"
 # ---------------------------------------------------------------------------
 
 DRY_RUN=0
-[ "${1:-}" = "--dry-run" ] && DRY_RUN=1
+case "${1:-}" in
+    "") ;;
+    --dry-run) DRY_RUN=1 ;;
+    *) echo "Usage: kdump.cleanup [--dry-run]" >&2; exit 1 ;;
+esac
 
 # Crash dump directories directly under $1, as "mtime path" lines.
 # initrd/init names each one after the crash kernel's boot_id (32 hex
 # digits). Anything else is left alone: dump-path may point at a
-# directory that holds other data.
+# directory that holds other data. The date is that of crash.info, because
+# the directory's own date changes when a file in it is deleted.
 list_dumps() {
     find "$1" -mindepth 1 -maxdepth 1 -type d \
         -regextype posix-extended -regex '.*/[0-9a-fA-F]{32}' \
-        -exec stat -c '%Y %n' {} \; 2>/dev/null
+        -exec sh -c 'printf "%s %s\n" "$(stat -c %Y "$1/crash.info" || echo 0)" "$1"' \
+            sh {} \; 2>/dev/null
 }
 
 # Print total size of all dumps in MB (integer)
@@ -70,9 +77,14 @@ dir_age_days() {
     echo $(( (now - mtime) / 86400 ))
 }
 
-# List crash dump directories sorted newest-first
+# List crash dump directories sorted newest-first. The newest is the one that
+# init names in last_crash_id, even if a wrong clock gave it an old date.
 list_dumps_newest_first() {
-    list_dumps "$1" | sort -rn | awk '{print $2}'
+    local last
+    last=$(cat "$1/last_crash_id" 2>/dev/null || true)
+    list_dumps "$1" \
+        | awk -v last="$last" 'substr($2, length($2) - 31) == last {$1 = "9999999999"} 1' \
+        | sort -rn | awk '{print $2}'
 }
 
 # Remove a dump directory (respects DRY_RUN). Rm failures are downgraded
@@ -111,6 +123,11 @@ load_config() {
         MAX_COUNT="${KDUMP_RETENTION_MAX_COUNT:-$MAX_COUNT}"
         MAX_AGE_DAYS="${KDUMP_RETENTION_MAX_AGE_DAYS:-$MAX_AGE_DAYS}"
         MAX_SIZE_MB="${KDUMP_RETENTION_MAX_SIZE_MB:-$MAX_SIZE_MB}"
+    else
+        # On a new install, snapd starts this before the configure hook has
+        # written the settings. Do not delete dumps by the default limits then.
+        log_info "cleanup: no settings yet, skipping"
+        exit 0
     fi
 
     log_info "cleanup: target: partition=$DUMP_PARTITION path=$DUMP_PATH"
@@ -219,7 +236,7 @@ policy_max_age() {
     log_info "cleanup: [policy:max-age] done"
 }
 
-# Policy 2: Keep only the MAX_COUNT most recent dumps
+# Policy 2: Keep only the MAX_COUNT most recent dumps, but at least the newest
 policy_max_count() {
     local dump_root="$1"
 
@@ -228,7 +245,7 @@ policy_max_count() {
     local idx=0
     list_dumps_newest_first "$dump_root" | while read -r dir; do
         idx=$((idx + 1))
-        if [ "$idx" -gt "$MAX_COUNT" ]; then
+        if [ "$idx" -gt 1 ] && [ "$idx" -gt "$MAX_COUNT" ]; then
             remove_dump "$dir" "count=${idx} > max=${MAX_COUNT}"
         fi
     done
@@ -236,38 +253,28 @@ policy_max_count() {
     log_info "cleanup: [policy:max-count] done"
 }
 
-# Policy 3: Delete oldest dumps until total size is under MAX_SIZE_MB
+# Policy 3: Delete oldest dumps until total size is under MAX_SIZE_MB, but keep
+# the newest one, even if it is larger than that
 policy_max_size() {
     local dump_root="$1"
 
     log_info "cleanup: [policy:max-size] target < ${MAX_SIZE_MB} MB"
+    log_info "cleanup: [policy:max-size] current usage: $(total_size_mb "$dump_root") MB"
 
-    local current_mb
-    current_mb=$(total_size_mb "$dump_root")
-    log_info "cleanup: [policy:max-size] current usage: ${current_mb} MB"
+    # Add up the sizes from the newest dump to the oldest, and delete each dump
+    # that goes over the limit. This way, a dry run lists the right ones too.
+    local idx=0 total_kb=0 total_mb size_kb
+    list_dumps_newest_first "$dump_root" | while read -r dir; do
+        idx=$((idx + 1))
+        size_kb=$(du -sk "$dir" | cut -f1)
+        total_kb=$((total_kb + size_kb))
+        total_mb=$(((total_kb + 1023) / 1024))
+        if [ "$idx" -gt 1 ] && [ "$total_mb" -gt "$MAX_SIZE_MB" ]; then
+            remove_dump "$dir" "size=${total_mb}MB > max=${MAX_SIZE_MB}MB"
+        fi
+    done
 
-    if [ "$current_mb" -le "$MAX_SIZE_MB" ]; then
-        log_info "cleanup: [policy:max-size] within limit, nothing to do"
-        return 0
-    fi
-
-    # Delete oldest first until we are under the limit: the same list as
-    # list_dumps_newest_first, in the opposite order.
-    list_dumps "$dump_root" \
-        | sort -n \
-        | awk '{print $2}' \
-        | while read -r dir; do
-            current_mb=$(total_size_mb "$dump_root")
-            if [ "$current_mb" -le "$MAX_SIZE_MB" ]; then
-                break
-            fi
-            if [ -d "$dir" ]; then
-                remove_dump "$dir" "size=${current_mb}MB > max=${MAX_SIZE_MB}MB"
-            fi
-        done
-
-    current_mb=$(total_size_mb "$dump_root")
-    log_info "cleanup: [policy:max-size] done, usage now: ${current_mb} MB"
+    log_info "cleanup: [policy:max-size] done, usage now: $(total_size_mb "$dump_root") MB"
 }
 
 # ---------------------------------------------------------------------------
@@ -312,6 +319,14 @@ main() {
         umount_seed
         exit 0
     fi
+
+    # This snap is from 2026, so an older date is wrong: either the system's
+    # clock was, or an older version of the snap used the crash kernel's clock,
+    # which is 1970 (1980 on vfat) on many boards. Set it to now, even in a dry
+    # run, or max-age-days would delete the dump.
+    list_dumps_newest_first "$DUMP_ROOT" | while read -r dir; do
+        find "$dir" ! -newermt 2026-01-01 -exec touch {} + || true
+    done
 
     policy_max_age "$DUMP_ROOT"
     policy_max_count "$DUMP_ROOT"
