@@ -163,11 +163,12 @@ resolve_partition() {
 }
 
 mount_seed() {
-    # Check if the configured partition is already mounted by the OS.
-    # Take the first match: under snap confinement the same partition
-    # often shows up under several bind-mount paths.
+    # Use a mount that the system already has, if it is writable and shows the
+    # partition's root. Ubuntu Core also mounts ubuntu-seed read-only, and the
+    # first mounts of ubuntu-data show only a subdirectory.
     local existing
-    existing=$(findmnt -S "$DUMP_PARTITION" -o TARGET -n 2>/dev/null | head -n1 || true)
+    existing=$(findmnt -S "$DUMP_PARTITION" -O rw -o FSROOT,TARGET -n 2>/dev/null \
+        | awk '$1 == "/" {print $2; exit}')
     if [ -n "$existing" ]; then
         log_info "cleanup: $DUMP_PARTITION already mounted at $existing"
         DUMP_ROOT="${existing}${DUMP_PATH}"
@@ -206,9 +207,7 @@ mount_seed() {
 
 umount_seed() {
     if [ "$MOUNTED_BY_US" = "1" ] && [ -n "$DUMP_ROOT" ]; then
-        local mnt
-        mnt=$(dirname "$DUMP_ROOT")
-        umount "$mnt" 2>/dev/null || true
+        umount "${DUMP_ROOT%"$DUMP_PATH"}" 2>/dev/null || true
         MOUNTED_BY_US=0
     fi
 }
@@ -298,16 +297,13 @@ main() {
         exit 0
     fi
 
-    # Ubuntu Core mounts ubuntu-seed read-only on normal boot, so cleanup
-    # cannot delete dumps that the initrd wrote at crash time. Probe with a
-    # touch and skip cleanly if the mount is read-only.
-    local _probe="${DUMP_ROOT%/}/.kdump-write-test-$$"
-    if ! touch "$_probe" 2>/dev/null; then
+    # The partition can be read-only, for example on a write-protected card. Do
+    # not test this by writing a file: that can also fail on a full partition.
+    if [ ! -w "$DUMP_ROOT" ]; then
         log_warn "cleanup: $DUMP_ROOT is read-only, skipping (dumps will accumulate)"
         umount_seed
         exit 0
     fi
-    rm -f "$_probe" 2>/dev/null
 
     # Count existing dumps
     local dump_count
