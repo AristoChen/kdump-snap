@@ -33,7 +33,7 @@ grade: devel
 confinement: devmode
 
 # Each platform builds only on its own architecture: the kdump-initrd part
-# copies the build machine's busybox and makedumpfile into the initrd.
+# copies the build machine's busybox and libraries into the initrd.
 platforms:
   amd64:
   arm64:
@@ -98,8 +98,26 @@ parts:
       usr/sbin/kexec: bin/kexec
       usr/bin/dumpimage: bin/dumpimage
 
+  # For the kdump-initrd part. Ubuntu 24.04's makedumpfile (1.7.5) also dumps
+  # all free memory of Linux 6.12 and later, because it does not recognize
+  # their free pages. For Linux 7.1 and later, 1.8.0 is the first version that
+  # dumps all of the kernel's own memory.
+  makedumpfile:
+    plugin: make
+    source: https://github.com/makedumpfile/makedumpfile.git
+    source-commit: ae6c64cd2693cd7c4b683d1948d4bb1b206636d0 # 1.8.0
+    make-parameters:
+      - LINKTYPE=dynamic
+    build-packages:
+      - libbz2-dev
+      - libdw-dev
+    prime:
+      - -*
+
   # kdump initrd - minimal environment for crash capture
   kdump-initrd:
+    after:
+      - makedumpfile
     plugin: nil
     source: initrd
     build-packages:
@@ -108,7 +126,6 @@ parts:
       - binutils
       - libc-bin
       - busybox-static
-      - makedumpfile
     override-build: |
       set -eux
 
@@ -133,8 +150,8 @@ parts:
       done
 
       # --- Copy makedumpfile ---
-      MK_HOST="$(command -v makedumpfile)"
-      cp "$MK_HOST" "$WORK/usr/bin/makedumpfile"
+      MK_HOST="$CRAFT_STAGE/usr/sbin/makedumpfile"
+      strip -o "$WORK/usr/bin/makedumpfile" "$MK_HOST"
       chmod +x "$WORK/usr/bin/makedumpfile"
 
       # --- Copy makedumpfile dynamic loader + shared libs into initrd ---

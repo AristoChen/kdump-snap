@@ -3,8 +3,8 @@
 # For each disk setup at the end of this script, a small VM boots the kernel
 # of a pc-kernel snap with the core24 snap as its root, runs the kdump snap's
 # configure hook and loader, and panics. The crash kernel must then save a
-# complete dump with the right date on the right disk. All setups run at the
-# same time, in about a minute.
+# complete dump with the right date on the right disk, and leave free memory
+# out of it. All setups run at the same time, in about a minute.
 #
 # This covers what depends on the disk: the modules and the partition name
 # that the loader gives the crash kernel. There is no snapd, udev, gadget,
@@ -65,6 +65,8 @@ chmod +x /snap/bin/snapctl
 export SNAP=/snap/kdump SNAP_NAME=kdump SNAP_COMMON=/var/snap/kdump/common SNAP_DATA=/var/snap/kdump/current
 export PATH="$SNAP/usr/sbin:$SNAP/usr/bin:$SNAP/sbin:$SNAP/bin:/usr/sbin:/usr/bin:/snap/bin"
 modprobe -a ahci nvme sdhci-pci mmc_block xhci-pci usb-storage
+# Free memory that is not empty, and must not be in the dump
+head -c 200M /dev/urandom >/var/snap/junk; rm /var/snap/junk
 until findfs LABEL=ubuntu-seed 2>/dev/null; do sleep 1; done
 $SNAP/meta/hooks/configure && $SNAP/bin/load-crash-kernel.sh
 # The dump must get this date, not the one of the crash kernel's clock
@@ -99,6 +101,8 @@ crash() {
             mcopy -m -i "$name.img@@1M" "::/kdump/*/*" "$name" &&
             [ "$(date -r "$name/crash.info" +%F)" = 2026-06-01 ] &&
             grep -q "Kernel panic - not syncing" "$name/dmesg.log" &&
+            # With the 200 MB of free memory, it would be larger
+            [ "$(stat -c %s "$name/vmcore.dump")" -lt 150000000 ] &&
             # This reads all of the dump, so it fails if some of it is missing.
             makedumpfile --dry-run "$name/vmcore.dump" unused
     ) >"$log" 2>&1; then
