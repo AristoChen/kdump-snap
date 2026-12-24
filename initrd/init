@@ -227,6 +227,12 @@ mount_target() {
 }
 
 if mount_target; then
+  # The clock can be wrong here, because its driver is often a module, and this
+  # initrd only has storage modules. So that the dump gets the right date, set
+  # the clock to the time of the crash, which the crashed kernel left in vmcore.
+  crash_time="$(head -c 1m /proc/vmcore 2>/dev/null | grep -om1 'CRASHTIME=[0-9]*' | cut -d= -f2)"
+  [ -z "$crash_time" ] || date -s "@$crash_time" >/dev/null
+
   # KDUMP_PATH is relative to the partition root (e.g. /kdump)
   DUMP_ROOT="/mnt${KDUMP_PATH}"
   mkdir -p "$DUMP_ROOT"
@@ -242,7 +248,7 @@ if mount_target; then
   # Capture crash metadata
   cat > "$CRASH_DIR/crash.info" <<CINFO
 CRASH_ID=${CRASH_ID}
-CRASH_TIME=$(cat /proc/uptime 2>/dev/null | cut -d' ' -f1)
+CRASH_TIME=${crash_time}
 KERNEL_VERSION=$(uname -r 2>/dev/null || echo unknown)
 CINFO
 

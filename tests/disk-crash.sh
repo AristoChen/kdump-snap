@@ -3,8 +3,8 @@
 # For each disk setup at the end of this script, a small VM boots the kernel
 # of a pc-kernel snap with the core24 snap as its root, runs the kdump snap's
 # configure hook and loader, and panics. The crash kernel must then save a
-# complete dump on the right disk. All setups run at the same time, in about
-# a minute.
+# complete dump with the right date on the right disk. All setups run at the
+# same time, in about a minute.
 #
 # This covers what depends on the disk: the modules and the partition name
 # that the loader gives the crash kernel. There is no snapd, udev, gadget,
@@ -67,6 +67,8 @@ export PATH="$SNAP/usr/sbin:$SNAP/usr/bin:$SNAP/sbin:$SNAP/bin:/usr/sbin:/usr/bi
 modprobe -a ahci nvme sdhci-pci mmc_block xhci-pci usb-storage
 until findfs LABEL=ubuntu-seed 2>/dev/null; do sleep 1; done
 $SNAP/meta/hooks/configure && $SNAP/bin/load-crash-kernel.sh
+# The dump must get this date, not the one of the crash kernel's clock
+date -s 2026-06-01
 # Overwrite the partition's UUID, as formatting it would
 [ -z "${NEW_UUID:-}" ] || printf 1234 | dd of="$DUMP_PARTITION" bs=1 seek=67 conv=notrunc 2>/dev/null
 # PID 1 exits, so the kernel panics: on the same CPU in every run, and after a
@@ -94,7 +96,8 @@ crash() {
             -drive if=virtio,format=raw,readonly=on,file="$KERNEL" \
             -drive if=none,id=seed,format=raw,file="$name.img" "$@" -pidfile "$name.pid" \
             -no-reboot -nic none -display none -monitor none -serial stdio </dev/null &&
-            mcopy -i "$name.img@@1M" "::/kdump/*/*" "$name" &&
+            mcopy -m -i "$name.img@@1M" "::/kdump/*/*" "$name" &&
+            [ "$(date -r "$name/crash.info" +%F)" = 2026-06-01 ] &&
             grep -q "Kernel panic - not syncing" "$name/dmesg.log" &&
             # This reads all of the dump, so it fails if some of it is missing.
             makedumpfile --dry-run "$name/vmcore.dump" unused
