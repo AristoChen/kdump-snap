@@ -258,7 +258,7 @@ CINFO
 
     # Use makedumpfile with compression and filtering
     # -c = compress, -d = dump level from snap config (31 excludes all unnecessary pages)
-    if /usr/bin/makedumpfile -c -d "$KDUMP_LEVEL" /proc/vmcore "$CRASH_DIR/vmcore.dump" 2>"$CRASH_DIR/makedumpfile.log"; then
+    if out=$(/usr/bin/makedumpfile -c -d "$KDUMP_LEVEL" /proc/vmcore "$CRASH_DIR/vmcore.dump" 2>"$CRASH_DIR/makedumpfile.log"); then
       echo "kdump: vmcore captured successfully"
     else
       # No raw copy of /proc/vmcore instead: it is as large as RAM and would
@@ -267,6 +267,8 @@ CINFO
       echo "kdump: ERROR - makedumpfile failed, see makedumpfile.log"
       rm -f "$CRASH_DIR/vmcore.dump"
     fi
+    # If the partition was full, the log has room for this only after the rm
+    echo "$out" | tee -a "$CRASH_DIR/makedumpfile.log"
 
     # Extract dmesg from vmcore
     echo "kdump: Extracting kernel log..."
