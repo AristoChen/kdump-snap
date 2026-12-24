@@ -48,10 +48,13 @@ You must reserve memory for the crash kernel by adding `crashkernel=` to the ker
 
 **For gadget snap (grub-based systems):**
 ```yaml
-# In gadget.yaml or cmdline.extra
-cmdline:
-  - crashkernel=256M
+# In gadget.yaml
+kernel-cmdline:
+  append:
+    - crashkernel=256M
 ```
+
+If the gadget has a `cmdline.extra` or `cmdline.full` file, add `crashkernel=256M` to that file instead: snapd ignores the file once `gadget.yaml` has an `append` or `remove` list.
 
 **For gadget snap (u-boot-based systems):**
 Add `crashkernel=256M` to the bootargs in your boot script or environment.
