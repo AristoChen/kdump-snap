@@ -173,6 +173,8 @@ sudo apt install crash
 crash /path/to/vmlinux /path/to/vmcore.dump
 ```
 
+Dumps of 7.0 kernels (Ubuntu Core 26 and pc-kernel's 24-hwe track) need the `crash` of Ubuntu 26.04, or version 9.0.2 or later. Ubuntu 24.04's 8.0.4 stops with `invalid structure member offset: kmem_cache_s_num`.
+
 ### Using dmesg
 
 The extracted `dmesg.log` often contains enough information to diagnose the crash:
