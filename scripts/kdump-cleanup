@@ -5,8 +5,8 @@
 # the next policy runs:
 #   1. max-age-days: remove dumps older than N days (default: 30)
 #   2. max-count:    keep only the N most recent dumps (default: 5)
-#   3. max-size-mb:  delete oldest dumps until total size < N MB, but keep the
-#                    newest one (default: 1024)
+#   3. max-size-mb:  delete oldest dumps until total size < N MB (default: 1024)
+#                    and there is room for another, but keep the newest vmcore
 #
 # Usage:
 #   kdump-cleanup [--dry-run]
@@ -57,10 +57,10 @@ list_dumps() {
             sh {} \; 2>/dev/null
 }
 
-# Print total size of all dumps in MB (integer)
-total_size_mb() {
+# Print total size of all dumps (integer), in KB with -k or in MB with -m
+total_size() {
     local total
-    total=$(list_dumps "$1" | awk '{print $2}' | xargs -r du -smc 2>/dev/null | tail -n1 | cut -f1)
+    total=$(list_dumps "$1" | awk '{print $2}' | xargs -r -d '\n' du -sc "$2" 2>/dev/null | tail -n1 | cut -f1)
     echo "${total:-0}"
 }
 
@@ -252,28 +252,52 @@ policy_max_count() {
     log_info "cleanup: [policy:max-count] done"
 }
 
-# Policy 3: Delete oldest dumps until total size is under MAX_SIZE_MB, but keep
-# the newest one, even if it is larger than that
+# Policy 3: Delete oldest dumps until total size is under MAX_SIZE_MB and there
+# is room for another one: without it, the next crash saves only its kernel log.
+# But keep the newest dump and the newest complete vmcore, whatever their size.
 policy_max_size() {
     local dump_root="$1"
 
     log_info "cleanup: [policy:max-size] target < ${MAX_SIZE_MB} MB"
-    log_info "cleanup: [policy:max-size] current usage: $(total_size_mb "$dump_root") MB"
+    log_info "cleanup: [policy:max-size] current usage: $(total_size "$dump_root" -m) MB"
 
-    # Add up the sizes from the newest dump to the oldest, and delete each dump
-    # that goes over the limit. This way, a dry run lists the right ones too.
-    local idx=0 total_kb=0 total_mb size_kb
-    list_dumps_newest_first "$dump_root" | while read -r dir; do
-        idx=$((idx + 1))
+    # The space for dumps: what they use now, and what is free for root
+    local space_kb
+    space_kb=$(stat -f -c '%f %S' "$dump_root" \
+        | awk -v used="$(total_size "$dump_root" -k)" '{print int(used + $1 * $2 / 1024)}')
+
+    # init writes dmesg.log last: without it, a reset has cut off the vmcore
+    local newest complete
+    newest=$(list_dumps_newest_first "$dump_root" | sed -n 1p)
+    complete=$(list_dumps_newest_first "$dump_root" | while read -r dir; do
+        ! ls "$dir"/vmcore.* "$dir/dmesg.log" >/dev/null 2>&1 || printf '%s\n' "$dir"
+    done | sed -n 1p)
+
+    # Add up the sizes, first of these two, then from the newest dump to the
+    # oldest, and delete each dump that goes over the limit. This way, a dry run
+    # lists the right ones too.
+    local total_kb=0 total_mb size_kb largest_kb=0
+    { printf '%s\n' "$newest" "$complete"; list_dumps_newest_first "$dump_root"; } \
+        | awk 'NF && !seen[$0]++' | while read -r dir; do
         size_kb=$(du -sk "$dir" | cut -f1)
         total_kb=$((total_kb + size_kb))
         total_mb=$(((total_kb + 1023) / 1024))
-        if [ "$idx" -gt 1 ] && [ "$total_mb" -gt "$MAX_SIZE_MB" ]; then
+        largest_kb=$((size_kb > largest_kb ? size_kb : largest_kb))
+        case "$dir" in "$newest"|"$complete") continue ;; esac
+
+        # Without a vmcore (.raw is from older versions of init), there is only
+        # a kernel log: too small to matter
+        ls "$dir"/vmcore.* >/dev/null 2>&1 || continue
+
+        if [ "$total_mb" -gt "$MAX_SIZE_MB" ]; then
             remove_dump "$dir" "size=${total_mb}MB > max=${MAX_SIZE_MB}MB"
+        elif [ $((total_kb + largest_kb * 5 / 4)) -gt "$space_kb" ]; then
+            # Sizes vary, so this wants a quarter more than the largest dump
+            remove_dump "$dir" "no room for another dump"
         fi
     done
 
-    log_info "cleanup: [policy:max-size] done, usage now: $(total_size_mb "$dump_root") MB"
+    log_info "cleanup: [policy:max-size] done, usage now: $(total_size "$dump_root" -m) MB"
 }
 
 # ---------------------------------------------------------------------------

@@ -127,10 +127,12 @@ sudo snap set kdump dump-partition=/dev/sdb1
 # Set the path within the partition (default: /kdump)
 sudo snap set kdump dump-path=/kdump
 
-# Retention policy (applied at every boot, snap refresh and "snap set")
+# Retention policy (applied at every boot, snap refresh and "snap set"). It also
+# deletes the oldest dumps if there is no room for another one (a quarter more
+# than the largest), but never the newest complete vmcore.
 sudo snap set kdump retention.max-count=5        # keep at most 5 dumps
 sudo snap set kdump retention.max-age-days=30    # delete dumps older than 30 days, even the newest
-sudo snap set kdump retention.max-size-mb=1024   # cap total dump storage at 1 GB, but keep the newest dump
+sudo snap set kdump retention.max-size-mb=1024   # cap total dump storage at 1 GB, but keep the newest vmcore
 ```
 
 ### View Logs
