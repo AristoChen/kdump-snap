@@ -22,6 +22,8 @@ jobs:
           set -- initrd/init scripts/load-crash-kernel.sh scripts/kdump-* scripts/lib/*.sh snap/hooks/* tests/*.sh
           for f; do sh -n "$f"; done
           checkbashisms -f "$@"
+      - name: Test the cleanup
+        run: sudo tests/cleanup.sh
 
   build:
     strategy:
