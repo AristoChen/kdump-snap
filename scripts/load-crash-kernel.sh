@@ -142,6 +142,8 @@ add_storage_modules() {
         # the block driver, the power sequencer (before Linux 7.0) and, on Intel
         # chips, the pin controller that detects the card.
         case "$dev" in /dev/mmcblk*) names=$(cd /sys/module && echo mmc_block pwrseq_* pinctrl_*) ;; esac
+        # The file system can be a module too, and vfat also needs a code page.
+        names="$names $(blkid -o value -s TYPE "$dev" || true) nls_cp437"
         # Go from each device to its parent, to its suppliers (such as the
         # regulator of an SD slot) and to the controllers of an NVMe disk, which
         # is a virtual device if it can have more than one.
