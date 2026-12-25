@@ -339,9 +339,13 @@ main() {
     esac
     local dump_path="${KDUMP_DUMP_PATH:-/kdump}"
     local dump_level="${KDUMP_DUMP_LEVEL:-31}"
+    # irqpoll also calls the interrupt handlers of devices whose clock is off,
+    # which freezes an i.MX6ULL. The kernel's documentation has it only for x86.
+    local irqpoll=""
+    case "$(uname -m)" in x86_64) irqpoll=irqpoll ;; esac
     # The base options are not in kdump.conf: on a refresh this runs before the
     # configure hook, so it would load the options of the old snap.
-    local cmdline_with_target="nr_cpus=1 irqpoll reset_devices panic=-1 ${KDUMP_EXTRA_CMDLINE:-} kdump.partition=${dump_partition} kdump.uuid=${uuid} kdump.path=${dump_path} kdump.level=${dump_level}"
+    local cmdline_with_target="nr_cpus=1 ${irqpoll} reset_devices panic=-1 ${KDUMP_EXTRA_CMDLINE:-} kdump.partition=${dump_partition} kdump.uuid=${uuid} kdump.path=${dump_path} kdump.level=${dump_level}"
     log_info "Dump target: partition=${dump_partition}${uuid:+ uuid=$uuid} path=${dump_path} level=${dump_level}"
 
     add_storage_modules "$kernel_snap" "$dump_partition" "${KDUMP_WORK_DIR}/initrd.img"
