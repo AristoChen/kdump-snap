@@ -279,6 +279,9 @@ CINFO
   fi
 
   sync
+  # On vfat, only an fsync makes the disk empty its own cache. Some boards, such
+  # as those with an i.MX6, can cut the power to the disk when they reboot.
+  sync /mnt
 
   # Clean unmount
   umount /mnt 2>/dev/null || mount -o remount,ro /mnt 2>/dev/null || true
