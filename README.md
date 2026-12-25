@@ -234,6 +234,7 @@ If the system crashed but no dump was saved:
 1. Check if ubuntu-seed was mountable (filesystem corruption?)
 2. Check if there's enough space on ubuntu-seed
 3. The crash may have been too severe for the crash kernel to boot
+4. A dump that takes longer than half an hour is cut off, for example with `dump-level` 0, a lot of memory and a slow disk
 
 ### Testing
 

@@ -12,6 +12,11 @@ mount -t proc proc /proc
 mount -t sysfs sys /sys
 mount -t devtmpfs devtmpfs /dev
 
+# If the dump gets stuck, for example on a disk that stops answering, reboot
+# after half an hour. A running hardware watchdog does not do that, because the
+# crash kernel feeds it itself if it has the driver.
+(sleep 1800; echo b > /proc/sysrq-trigger) &
+
 echo "kdump: Crash kernel booted, capturing dump..."
 
 # Storage driver modules that load-crash-kernel.sh appended, in load order
@@ -208,7 +213,7 @@ mount_target() {
   # controller, usb-storage waits a second before scanning)
   while ! find_target >/dev/null && [ "$i" -lt 30 ]; do
     # If the device is there, its UUID has probably changed. Wait 10 s, not 30:
-    # a hardware watchdog can be running, and nothing feeds it here.
+    # a hardware watchdog can be running, and often nothing feeds it here.
     [ -b "$KDUMP_PARTITION" ] && i=$((i + 2))
     i=$((i + 1))
     sleep 1
