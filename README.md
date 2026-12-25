@@ -193,7 +193,7 @@ The snap is built for amd64 and arm64.
 | amd64 (pc-kernel) | kernel.efi (UKI) | ✅ Tested without Secure Boot, ❌ blocked by Secure Boot |
 | arm64 (generic pc-kernel) | kernel.efi (UKI) | ✅ Tested without Secure Boot, ❌ blocked by Secure Boot |
 | arm64 (FIT image) | kernel.img | ✅ Tested |
-| arm64 (raw Image, such as the Raspberry Pi) | Image or kernel.img, with a DTB | Untested |
+| arm64 (raw Image, such as the Raspberry Pi) | Image or kernel.img | Untested |
 | amd64 (other kernel snaps) | vmlinuz/bzImage | Untested |
 
 The pc-kernel rows were tested with `tests/qemu-crash.sh`: a full crash capture on Ubuntu Core 24 in QEMU, with cdimage's dangerous-stable images (pc-kernel revision 1803 on amd64, 1804 on arm64).

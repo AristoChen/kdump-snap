@@ -103,7 +103,8 @@ extract_uki_kernel() {
     die "No .linux section in UKI: ${uki}"
 }
 
-# Extract kernel and DTB from FIT image
+# Extract the kernel from a FIT image. The device trees in it are for several
+# boards, but kexec uses the one of the running system.
 extract_fit_image() {
     local fit_path="$1"
     local work_dir="$2"
@@ -117,25 +118,6 @@ extract_fit_image() {
     # Extract kernel (usually index 0)
     if ! dumpimage -T flat_dt -p 0 "${fit_path}" -o "${work_dir}/Image" 2>/dev/null; then
         die "Failed to extract kernel from FIT image"
-    fi
-
-    # Extract DTB (usually index 2, but may vary)
-    # Try common indices
-    local dtb_extracted=false
-    for idx in 2 1 3; do
-        if dumpimage -T flat_dt -p "$idx" "${fit_path}" -o "${work_dir}/dtb" 2>/dev/null; then
-            # Verify it looks like a DTB (magic number 0xd00dfeed)
-            if [ -f "${work_dir}/dtb" ] && [ "$(head -c4 "${work_dir}/dtb" | od -An -tx1 | tr -d ' ')" = "d00dfeed" ]; then
-                dtb_extracted=true
-                log_debug "Extracted DTB from FIT index ${idx}"
-                break
-            fi
-        fi
-    done
-
-    if [ "$dtb_extracted" = "false" ]; then
-        log_warn "Could not extract DTB from FIT image, trying without DTB"
-        rm -f "${work_dir}/dtb"
     fi
 }
 
@@ -223,9 +205,8 @@ add_storage_modules() {
 # Load crash kernel using kexec
 load_crash_kernel() {
     local kernel_path="$1"
-    local dtb_path="${2:-}"
-    local initrd_path="$3"
-    local cmdline="$4"
+    local initrd_path="$2"
+    local cmdline="$3"
 
     log_info "Loading crash kernel..."
     log_debug "  Kernel: ${kernel_path}"
@@ -237,10 +218,6 @@ load_crash_kernel() {
     # Concatenating into one variable and relying on word-splitting breaks
     # because tokens like "irqpoll" then look like a separate kernel image.
     set -- -p --initrd="${initrd_path}" --command-line="${cmdline}"
-    if [ -n "$dtb_path" ] && [ -f "$dtb_path" ]; then
-        log_debug "  DTB: ${dtb_path}"
-        set -- "$@" --dtb="${dtb_path}"
-    fi
 
     # Keep kexec's own error, which says why the kernel refused the load
     # (for example Secure Boot), in kdump.log and not only in the journal.
@@ -325,23 +302,17 @@ main() {
 
     # Process based on kernel type
     local final_kernel="${kernel_path}"
-    local final_dtb=""
 
     case "$kernel_type" in
         fit)
             extract_fit_image "$kernel_path" "${KDUMP_WORK_DIR}"
             final_kernel="${KDUMP_WORK_DIR}/Image"
-            [ -f "${KDUMP_WORK_DIR}/dtb" ] && final_dtb="${KDUMP_WORK_DIR}/dtb"
-            ;;
-        image)
-            final_dtb=$(find_dtb "$kernel_snap") || true
             ;;
         uki)
             extract_uki_kernel "$kernel_path" "${KDUMP_WORK_DIR}/vmlinuz"
             final_kernel="${KDUMP_WORK_DIR}/vmlinuz"
             ;;
-        bzimage)
-            : # x86, no DTB needed
+        image|bzimage)
             ;;
         *)
             die "Unknown kernel type: ${kernel_type}"
@@ -374,7 +345,7 @@ main() {
     add_storage_modules "$kernel_snap" "$dump_partition" "${KDUMP_WORK_DIR}/initrd.img"
 
     # Load the crash kernel
-    load_crash_kernel "$final_kernel" "$final_dtb" "${KDUMP_WORK_DIR}/initrd.img" "${cmdline_with_target}"
+    load_crash_kernel "$final_kernel" "${KDUMP_WORK_DIR}/initrd.img" "${cmdline_with_target}"
 
     # Save kernel state for change detection
     save_kernel_state "$kernel_snap"

@@ -171,36 +171,6 @@ detect_kernel_type() {
     return 1
 }
 
-# Find device tree blob for ARM platforms
-find_dtb() {
-    local kernel_snap="$1"
-    local snap_path="/snap/${kernel_snap}/current"
-
-    # For FIT images, DTB is usually embedded (extracted separately)
-    # For raw Image, look for separate DTB files
-
-    # Check for dtbs directory
-    if [ -d "${snap_path}/dtbs" ]; then
-        # Try to match current hardware
-        # This is platform-specific and may need customization
-        local dtb_file
-        for dtb_file in "${snap_path}/dtbs"/*.dtb; do
-            [ -f "$dtb_file" ] || continue
-            echo "$dtb_file"
-            return 0
-        done
-    fi
-
-    # Check for single dtb file
-    if [ -f "${snap_path}/dtb" ]; then
-        echo "${snap_path}/dtb"
-        return 0
-    fi
-
-    # No separate DTB found (might be in FIT image)
-    return 1
-}
-
 # Get the current kernel snap revision
 get_kernel_snap_revision() {
     local kernel_snap="$1"
