@@ -6,7 +6,7 @@ A kernel crash dump (kdump) snap for Ubuntu Core. Captures kernel memory dumps w
 
 - **Auto-detection**: Automatically detects the kernel snap (no hardcoded kernel names)
 - **Refresh handling**: Loads the crash kernel at every boot, so it follows kernel snap updates
-- **Multi-platform**: Built for amd64 and arm64. Loads pc-kernel's `kernel.efi`, FIT images and raw `Image` or bzImage kernels (see [Supported Platforms](#supported-platforms))
+- **Multi-platform**: Built for amd64, arm64 and armhf. Loads pc-kernel's `kernel.efi`, FIT images and raw `Image`, zImage or bzImage kernels (see [Supported Platforms](#supported-platforms))
 - **FDE compatible**: Writes crash dumps to ubuntu-seed (unencrypted) partition, so the crash kernel needs no encryption keys. Not yet usable with TPM-backed encryption, which needs Secure Boot (see [Supported Platforms](#supported-platforms))
 - **Minimal footprint**: Uses a tiny initrd with busybox and makedumpfile for efficient capture
 - **Compressed dumps**: Uses makedumpfile with filtering and compression to minimize dump size
@@ -78,6 +78,8 @@ cd kdump-tools
 snapcraft
 sudo snap install kdump_*.snap --devmode
 ```
+
+The snap can only be built on the architecture that it is for. Without an armhf machine, build it on Launchpad with `snapcraft remote-build --build-for=armhf`. This uploads the whole directory to Launchpad, with files that are not committed, and it is public there by default.
 
 ## Usage
 
@@ -175,6 +177,8 @@ crash /path/to/vmlinux /path/to/vmcore.dump
 
 Dumps of 7.0 kernels (Ubuntu Core 26 and pc-kernel's 24-hwe track) need the `crash` of Ubuntu 26.04, or version 9.0.2 or later. Ubuntu 24.04's 8.0.4 stops with `invalid structure member offset: kmem_cache_s_num`.
 
+Dumps of armhf devices need the armhf `crash` of Ubuntu 24.04 or later, for example on a board with classic Ubuntu. The one for PCs cannot open them, even if you build it for ARM.
+
 ### Using dmesg
 
 The extracted `dmesg.log` often contains enough information to diagnose the crash:
@@ -186,7 +190,7 @@ cat /path/to/dmesg.log | less
 
 ## Supported Platforms
 
-The snap is built for amd64 and arm64.
+The snap is built for amd64, arm64 and armhf (32-bit ARM).
 
 | Platform | Kernel Format | Status |
 |----------|---------------|--------|
@@ -194,11 +198,20 @@ The snap is built for amd64 and arm64.
 | arm64 (generic pc-kernel) | kernel.efi (UKI) | ✅ Tested without Secure Boot, ❌ blocked by Secure Boot |
 | arm64 (FIT image) | kernel.img | ✅ Tested |
 | arm64 (raw Image, such as the Raspberry Pi) | Image or kernel.img | Untested |
+| armhf (such as i.MX6 boards) | kernel.img (zImage or FIT image) | ✅ Tested on an i.MX6ULL EVK with classic Ubuntu 24.04 (zImage), otherwise in QEMU only |
 | amd64 (other kernel snaps) | vmlinuz/bzImage | Untested |
 
 The pc-kernel rows were tested with `tests/qemu-crash.sh`: a full crash capture on Ubuntu Core 24 in QEMU, with cdimage's dangerous-stable images (pc-kernel revision 1803 on amd64, 1804 on arm64).
 
 Secure Boot blocks kdump on both pc-kernel platforms today. Under Secure Boot the kernel only loads signed crash kernels, and the kernel inside pc-kernel's `kernel.efi` is unsigned. On arm64 the kernel is also built without `CONFIG_KEXEC_IMAGE_VERIFY_SIG`, so it refuses signed ones too. `kdump.log` then shows `Failed to load crash kernel: kexec_file_load failed: ...`. Ubuntu Core only encrypts the disk with the TPM when Secure Boot is on, so this also rules out every device that uses that encryption. Fixing it needs a signed kernel in pc-kernel and, on arm64, that kernel option.
+
+An armhf kernel needs `CONFIG_KEXEC`, `CONFIG_CRASH_DUMP` and `CONFIG_PROC_VMCORE`. The Raspberry Pi kernels of Ubuntu Core 22 on armhf and Ubuntu Core 24 on arm64 have no kexec, so kdump cannot work with them.
+
+For i.MX6 boards, also:
+
+- Enable the watchdog driver (`CONFIG_IMX2_WDT`): without OP-TEE, these boards can only reboot through it. Also turn the watchdog on with `sudo snap set system watchdog.runtime-timeout=60s`, so that the board reboots even if the crash kernel panics or hangs while it starts.
+- Turn off NXP's `busfreq` driver by adding `initcall_blacklist=busfreq_init` to the kernel command line and to kdump's `extra-cmdline`. It slows down the CPU and the memory when the system is idle, and the crash kernel hangs if it starts in that state. In some kernels, the driver itself also crashes then and blocks the disk.
+- On the i.MX6 Quad and Dual, add [this patch](https://lore.kernel.org/all/20241107112750.3590720-1-xiaolei.wang@windriver.com/) to the kernel. Without it, the crash kernel can switch off its own CPU clock and hang if the CPU ran at 396 MHz, its idle speed, when the system crashed.
 
 ## Architecture
 

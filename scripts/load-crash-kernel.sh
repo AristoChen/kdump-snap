@@ -137,6 +137,11 @@ add_storage_modules() {
         /dev/*) dev="$partition" ;;
         *) dev=$(findfs "$partition" 2>/dev/null) || dev="" ;;
     esac
+    # Many 32-bit ARM boards, such as those with an i.MX6, can only reboot through
+    # their watchdog. It goes first: if it is already running, it resets the board
+    # unless its driver loads in time.
+    set --
+    case "$(uname -m)" in armv*) set -- /sys/class/watchdog/*/device ;; esac
     if [ -b "$dev" ]; then
         # sysfs has no link to these modules, which eMMC and SD cards can need:
         # the block driver, the power sequencer (before Linux 7.0) and, on Intel
@@ -144,33 +149,33 @@ add_storage_modules() {
         case "$dev" in /dev/mmcblk*) names=$(cd /sys/module && echo mmc_block pwrseq_* pinctrl_*) ;; esac
         # The file system can be a module too, and vfat also needs a code page.
         names="$names $(blkid -o value -s TYPE "$dev" || true) nls_cp437"
-        # Go from each device to its parent, to its suppliers (such as the
-        # regulator of an SD slot) and to the controllers of an NVMe disk, which
-        # is a virtual device if it can have more than one.
-        set -- "/sys/class/block/${dev##*/}"
-        while [ $# -gt 0 ]; do
-            p="$1"
-            shift
-            # A PCI supplier only matters for power saving, and the Thunderbolt
-            # driver can cut the connection to the disks behind it.
-            case "$p" in */supplier:pci:*) continue ;; esac
-            p=$(readlink -e "$p") || continue
-            case "$seen " in *" $p "*) continue ;; esac
-            seen="$seen $p"
-            set -- "$@" "${p%/*}" "$p"/nvme[0-9]*
-            # Suppliers only matter to a device that has a driver.
-            [ -e "$p/driver" ] || continue
-            # Some suppliers, like many power management chips, leave the work
-            # to a child device with its own driver. Skip symlinks: a regulator
-            # has one to each device it powers.
-            for m in "$p"/driver/module "$p"/supplier:*/supplier/*/driver/module; do
-                [ ! -L "${m%/driver/module}" ] && m=$(readlink -e "$m") && names="$names ${m##*/}"
-            done
-            set -- "$@" "$p"/supplier:*/supplier
-        done
+        set -- "$@" "/sys/class/block/${dev##*/}"
     else
         log_warn "Dump partition ${partition} not found, so the crash kernel gets no storage modules"
     fi
+    # Go from each device to its parent, to its suppliers (such as the
+    # regulator of an SD slot) and to the controllers of an NVMe disk, which
+    # is a virtual device if it can have more than one.
+    while [ $# -gt 0 ]; do
+        p="$1"
+        shift
+        # A PCI supplier only matters for power saving, and the Thunderbolt
+        # driver can cut the connection to the disks behind it.
+        case "$p" in */supplier:pci:*) continue ;; esac
+        p=$(readlink -e "$p") || continue
+        case "$seen " in *" $p "*) continue ;; esac
+        seen="$seen $p"
+        set -- "$@" "${p%/*}" "$p"/nvme[0-9]*
+        # Suppliers only matter to a device that has a driver.
+        [ -e "$p/driver" ] || continue
+        # Some suppliers, like many power management chips, leave the work
+        # to a child device with its own driver. Skip symlinks: a regulator
+        # has one to each device it powers.
+        for m in "$p"/driver/module "$p"/supplier:*/supplier/*/driver/module; do
+            [ ! -L "${m%/driver/module}" ] && m=$(readlink -e "$m") && names="$names ${m##*/}"
+        done
+        set -- "$@" "$p"/supplier:*/supplier
+    done
 
     # Built-in drivers are not in modules.dep. A module's line there lists all
     # of its dependencies, which load in reverse order.
@@ -220,6 +225,9 @@ load_crash_kernel() {
     # Concatenating into one variable and relying on word-splitting breaks
     # because tokens like "irqpoll" then look like a separate kernel image.
     set -- -p --initrd="${initrd_path}" --command-line="${cmdline}"
+    # Some 32-bit ARM kernels start up to 3 MB into memory. kexec does not know,
+    # so without this it puts the initrd where such a kernel unpacks itself.
+    case "$(uname -m)" in armv*) set -- "$@" --image-size=0x4000000 ;; esac
 
     # Keep kexec's own error, which says why the kernel refused the load
     # (for example Secure Boot), in kdump.log and not only in the journal.

@@ -1,0 +1,83 @@
+Two fixes for 32-bit ARM that makedumpfile 1.8.0 lacks.
+
+SPARSEMEM: sections count from physical address 0, but the PFNs of
+makedumpfile from the start of memory. So if memory does not start at 0, it
+fails with "Can't get the address of mem_section", or leaves out the wrong
+pages without an error.
+
+page_offset: in some kernels, such as Ubuntu's generic one, _stext is 4 MB
+into memory. For those it fails with "Can't get the kernel version".
+
+diff --git a/arch/arm.c b/arch/arm.c
+index 7ae9cb1..9312c14 100644
+--- a/arch/arm.c
++++ b/arch/arm.c
+@@ -80,7 +80,8 @@ get_phys_base_arm(void)
+ int
+ get_machdep_info_arm(void)
+ {
+-	info->page_offset = SYMBOL(_stext) & 0xffc00000UL;
++	/* All VMSPLIT_* options are multiples of 256 MB. */
++	info->page_offset = SYMBOL(_stext) & 0xf0000000UL;
+ 
+ 	/* Check if we can get MAX_PHYSMEM_BITS from vmcoreinfo */
+ 	if (NUMBER(MAX_PHYSMEM_BITS) != NOT_FOUND_NUMBER)
+diff --git a/makedumpfile.c b/makedumpfile.c
+index b21917b..5cf3c9e 100644
+--- a/makedumpfile.c
++++ b/makedumpfile.c
+@@ -3851,16 +3851,19 @@ out:
+ int
+ get_mm_sparsemem(void)
+ {
+-	unsigned int section_nr, mem_section_size, num_section;
++	unsigned int section_nr, mem_section_size, num_section, first_section;
+ 	mdf_pfn_t pfn_start, pfn_end;
+-	unsigned long *mem_maps = NULL;
++	unsigned long *mem_maps = NULL, mem_map;
+ 
+ 	int ret = FALSE;
+ 
+ 	/*
+ 	 * Get the address of the symbol "mem_section".
+ 	 */
+-	num_section = divideup(info->max_mapnr, PAGES_PER_SECTION());
++	/* Sections count from address 0, but our PFNs from ARCH_PFN_OFFSET. */
++	first_section = ARCH_PFN_OFFSET / PAGES_PER_SECTION();
++	num_section = divideup(ARCH_PFN_OFFSET + info->max_mapnr,
++			       PAGES_PER_SECTION());
+ 	if (is_sparsemem_extreme()) {
+ 		info->sections_per_root = _SECTIONS_PER_ROOT_EXTREME();
+ 		mem_section_size = sizeof(void *) * NR_SECTION_ROOTS();
+@@ -3877,19 +3880,27 @@ get_mm_sparsemem(void)
+ 		ERRMSG("Can't get the address of mem_section.\n");
+ 		goto out;
+ 	}
+-	info->num_mem_map = num_section;
++	info->num_mem_map = num_section - first_section;
+ 	if ((info->mem_map_data = (struct mem_map_data *)
+ 	    malloc(sizeof(struct mem_map_data)*info->num_mem_map)) == NULL) {
+ 		ERRMSG("Can't allocate memory for the mem_map_data. %s\n",
+ 		    strerror(errno));
+ 		goto out;
+ 	}
+-	for (section_nr = 0; section_nr < num_section; section_nr++) {
++	for (section_nr = first_section; section_nr < num_section; section_nr++) {
++		mem_map   = mem_maps[section_nr];
+ 		pfn_start = section_nr * PAGES_PER_SECTION();
+-		pfn_end   = pfn_start + PAGES_PER_SECTION();
++		pfn_end   = pfn_start + PAGES_PER_SECTION() - ARCH_PFN_OFFSET;
++		if (pfn_start < ARCH_PFN_OFFSET) {
++			/* Memory starts in the middle of this section. */
++			if (mem_map != NOT_MEMMAP_ADDR)
++				mem_map += (ARCH_PFN_OFFSET - pfn_start) * SIZE(page);
++			pfn_start = ARCH_PFN_OFFSET;
++		}
++		pfn_start -= ARCH_PFN_OFFSET;
+ 		if (info->max_mapnr < pfn_end)
+ 			pfn_end = info->max_mapnr;
+-		dump_mem_map(pfn_start, pfn_end, mem_maps[section_nr], section_nr);
++		dump_mem_map(pfn_start, pfn_end, mem_map, section_nr - first_section);
+ 	}
+ 	ret = TRUE;
+ out:

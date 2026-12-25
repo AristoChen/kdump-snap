@@ -37,6 +37,7 @@ confinement: devmode
 platforms:
   amd64:
   arm64:
+  armhf:
 
 apps:
   # Loads the crash kernel at boot and exits. Not restarted on failure,
@@ -111,6 +112,10 @@ parts:
     build-packages:
       - libbz2-dev
       - libdw-dev
+      - patch
+    override-build: |
+      patch -p1 < "$CRAFT_PROJECT_DIR/snap/local/makedumpfile-arm.patch"
+      craftctl default
     prime:
       - -*
 
