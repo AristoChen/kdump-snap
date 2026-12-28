@@ -66,15 +66,20 @@ Add `crashkernel=256M` to the bootargs in your boot script or environment.
 
 ## Installation
 
-### From Snap Store (when available)
+### From the Snap Store
 ```bash
-sudo snap install kdump --devmode
+sudo snap install kdump --edge --devmode
+```
+
+The snap needs devmode confinement, so the store's search does not show it, and devices do not update it automatically. To update it:
+```bash
+sudo snap refresh kdump --devmode
 ```
 
 ### Build from Source
 ```bash
-git clone https://github.com/canonical/kdump-tools.git
-cd kdump-tools
+git clone https://github.com/AristoChen/kdump-snap.git
+cd kdump-snap
 snapcraft
 sudo snap install kdump_*.snap --devmode
 ```
