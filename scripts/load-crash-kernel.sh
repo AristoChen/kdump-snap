@@ -266,6 +266,11 @@ main() {
 
     log_info "kdump starting..."
 
+    # Rename the marker before reading the settings. If they change after that,
+    # the configure hook creates it again, for the next run. The renamed one
+    # stays until the crash kernel is loaded.
+    [ ! -e "${KDUMP_RELOAD_MARKER}" ] || mv "${KDUMP_RELOAD_MARKER}" "${KDUMP_RELOAD_MARKER}.running"
+
     # Load configuration
     load_config
 
@@ -286,7 +291,7 @@ main() {
 
     log_info "Kernel type: ${kernel_type}, path: ${kernel_path}"
 
-    if [ -e "${KDUMP_RELOAD_MARKER}" ]; then
+    if [ -e "${KDUMP_RELOAD_MARKER}.running" ]; then
         log_info "Reload requested (settings changed or kdump snap refreshed)"
         force_reload="true"
     fi
@@ -363,7 +368,7 @@ main() {
 
     # Save kernel state for change detection
     save_kernel_state "$kernel_snap"
-    rm -f "${KDUMP_RELOAD_MARKER}"
+    rm -f "${KDUMP_RELOAD_MARKER}.running"
 
     log_info "kdump completed successfully"
 }

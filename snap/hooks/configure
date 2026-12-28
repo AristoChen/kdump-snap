@@ -118,9 +118,7 @@ fi
 printf '%s\n' "${new_props}" > "${PROPS_FILE}"
 
 # Hint the daemon to reload the crash kernel on its next restart.
-if [ "$(cat /sys/kernel/kexec_crash_loaded 2>/dev/null || echo 0)" = "1" ]; then
-    touch "${SNAP_COMMON}/reload-requested"
-fi
+touch "${SNAP_COMMON}/reload-requested"
 
 log_info "Properties changed, restarting ${SNAP_NAME} services"
 snapctl restart "${SNAP_NAME}"
