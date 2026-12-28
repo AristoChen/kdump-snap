@@ -69,7 +69,9 @@ read_le() {
 
 # Copy the kernel out of a unified kernel image (UKI) such as pc-kernel's
 # kernel.efi. kexec-tools only reads UKIs from 2.0.31 (core24 ships 2.0.28),
-# but the kernel sits unchanged in the UKI's PE section ".linux".
+# but the kernel sits unchanged in the UKI's PE section ".linux". On arm64, it
+# can be packed with zstd (EFI zboot), like Ubuntu's 7.0 kernel, which
+# kexec-tools also only unpacks from 2.0.31.
 extract_uki_kernel() {
     local uki="$1"
     local out="$2"
@@ -91,6 +93,17 @@ extract_uki_kernel() {
             # and trailing bytes would break the kernel's signature check.
             size=$(read_le "$uki" $((section + 8)) 4)
             offset=$(read_le "$uki" $((section + 20)) 4)
+            # EFI zboot header: "MZ", "zimg", offset, size, 8 empty bytes, format
+            case "$(dd if="$uki" bs=1 skip="$offset" count=28 2>/dev/null | tr -dc a-z)" in
+                zimg*zstd)
+                    size=$(read_le "$uki" $((offset + 12)) 4)
+                    offset=$((offset + $(read_le "$uki" $((offset + 8)) 4)))
+                    dd if="$uki" bs=1M iflag=skip_bytes,count_bytes \
+                        skip="$offset" count="$size" 2>/dev/null | zstd -dqc > "$out" ||
+                        die "Failed to unpack kernel from UKI"
+                    return 0
+                    ;;
+            esac
             dd if="$uki" of="$out" bs=1M iflag=skip_bytes,count_bytes \
                 skip="$offset" count="$size" 2>/dev/null ||
                 die "Failed to extract kernel from UKI"
