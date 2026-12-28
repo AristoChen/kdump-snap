@@ -20,6 +20,7 @@ description: |
     snap set kdump extra-cmdline="..."          # Additional crash kernel params
     snap set kdump dump-partition=LABEL=<name>  # Target partition (LABEL=, UUID=, /dev/)
     snap set kdump dump-path=/kdump             # Path within the partition
+    snap set kdump vmcore-if-encrypted=true     # Save a vmcore even if a disk is encrypted (default: false)
     snap set kdump retention.max-count=5        # Max number of dumps to keep
     snap set kdump retention.max-age-days=30    # Delete dumps older than N days
     snap set kdump retention.max-size-mb=1024   # Max total dump size in MB

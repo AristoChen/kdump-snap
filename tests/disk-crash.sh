@@ -4,7 +4,8 @@
 # of a pc-kernel snap with the core24 snap as its root, runs the kdump snap's
 # configure hook and loader, and panics. The crash kernel must then save a
 # complete dump with the right date on the right disk, and leave free memory
-# out of it. All setups run at the same time, in about a minute.
+# out of it. If an encrypted disk is open, it must save only the kernel log.
+# All setups run at the same time, in about a minute.
 #
 # This covers what depends on the disk: the modules and the partition name
 # that the loader gives the crash kernel. There is no snapd, udev, gadget,
@@ -44,7 +45,7 @@ echo 2048 | sfdisk -q seed.img
 mkfs.vfat -n ubuntu-seed --offset=2048 seed.img >/dev/null
 
 # PID 1 of the VMs, which read it from /dev/vdb. Its snapctl stands in for
-# snapd's, and DUMP_PARTITION comes from the kernel command line.
+# snapd's, and the variables come from the kernel command line.
 cat >init <<'EOF'
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
@@ -59,6 +60,7 @@ cat >/snap/bin/snapctl <<'EOS'
 case "$1 $2" in
     "get dump-partition") echo "$DUMP_PARTITION" ;;
     "get extra-cmdline") echo console=ttyS0,115200 no_timer_check ;;
+    "get vmcore-if-encrypted") echo "$VMCORE_IF_ENCRYPTED" ;;
 esac
 EOS
 chmod +x /snap/bin/snapctl
@@ -68,6 +70,12 @@ modprobe -a ahci nvme sdhci-pci mmc_block xhci-pci usb-storage
 # Free memory that is not empty, and must not be in the dump
 head -c 200M /dev/urandom >/var/snap/junk; rm /var/snap/junk
 until findfs LABEL=ubuntu-seed 2>/dev/null; do sleep 1; done
+# Not encrypted, although cryptsetup gives such devices the prefix CRYPT- too
+dmsetup create --readonly plain --uuid CRYPT-VERITY-plain --table "0 1 linear /dev/vdb 0"
+# Open any disk as an encrypted one, so that its key is in the kernel's memory.
+# Without cryptsetup, its UUID does not show that it is one.
+[ -z "${ENCRYPTED:-}" ] || dmsetup create --readonly secret --table \
+    "0 1 crypt aes-xts-plain64 $(od -An -v -tx1 -N64 /dev/urandom | tr -d ' \n') 0 /dev/vdb 0"
 $SNAP/meta/hooks/configure && $SNAP/bin/load-crash-kernel.sh
 # The dump must get this date, not the one of the crash kernel's clock
 date -s 2026-06-01
@@ -101,10 +109,15 @@ crash() {
             mcopy -m -i "$name.img@@1M" "::/kdump/*/*" "$name" &&
             [ "$(date -r "$name/crash.info" +%F)" = 2026-06-01 ] &&
             grep -q "Kernel panic - not syncing" "$name/dmesg.log" &&
-            # With the 200 MB of free memory, it would be larger
-            [ "$(stat -c %s "$name/vmcore.dump")" -lt 150000000 ] &&
-            # This reads all of the dump, so it fails if some of it is missing.
-            makedumpfile --dry-run "$name/vmcore.dump" unused
+            if [ "$name" = encrypted ]; then
+                # It would contain the key of the encrypted disk
+                [ ! -e "$name/vmcore.dump" ] && grep -q vmcore-if-encrypted "$name/makedumpfile.log"
+            else
+                # With the 200 MB of free memory, it would be larger
+                [ "$(stat -c %s "$name/vmcore.dump")" -lt 150000000 ] &&
+                    # This reads all of the dump, so it fails if some of it is missing.
+                    makedumpfile --dry-run "$name/vmcore.dump" unused
+            fi
     ) >"$log" 2>&1; then
         echo "PASS $name ($(($(date +%s) - start)) s)"
     else
@@ -128,6 +141,10 @@ start usb-as-sdb1 /dev/sdb1 -blockdev null-co,node-name=sata,size=1048576,read-z
 
 # init cannot find the UUID that the loader saw, and has to use the name.
 start nvme-new-uuid "/dev/nvme0n1p1 NEW_UUID=1" -device nvme,serial=1,drive=seed
+
+start encrypted "LABEL=ubuntu-seed ENCRYPTED=1" -device nvme,serial=1,drive=seed
+start encrypted-with-vmcore "LABEL=ubuntu-seed ENCRYPTED=1 VMCORE_IF_ENCRYPTED=true" \
+    -device nvme,serial=1,drive=seed
 
 status=0
 for pid in $pids; do wait "$pid" || status=1; done

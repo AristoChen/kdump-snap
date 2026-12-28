@@ -28,6 +28,7 @@ dump_level=$(snap_get dump-level 31)
 extra_cmdline=$(snap_get extra-cmdline "")
 dump_partition=$(snap_get dump-partition LABEL=ubuntu-seed)
 dump_path=$(snap_get dump-path /kdump)
+vmcore_if_encrypted=$(snap_get vmcore-if-encrypted false)
 retention_max_count=$(snap_get retention.max-count 5)
 retention_max_age_days=$(snap_get retention.max-age-days 30)
 retention_max_size_mb=$(snap_get retention.max-size-mb 1024)
@@ -55,6 +56,10 @@ case "$dump_partition" in
     LABEL=?*|UUID=?*|/dev/?*) ;;
     *) reject "dump-partition must be LABEL=<label>, UUID=<uuid> or /dev/<name>" "$dump_partition" ;;
 esac
+case "$vmcore_if_encrypted" in
+    true|false) ;;
+    *) reject "vmcore-if-encrypted must be true or false" "$vmcore_if_encrypted" ;;
+esac
 for setting in "retention.max-count=$retention_max_count" \
                "retention.max-age-days=$retention_max_age_days" \
                "retention.max-size-mb=$retention_max_size_mb"; do
@@ -70,6 +75,7 @@ snapctl set dump-level="$dump_level"
 snapctl set extra-cmdline="$extra_cmdline"
 snapctl set dump-partition="$dump_partition"
 snapctl set dump-path="$dump_path"
+snapctl set vmcore-if-encrypted="$vmcore_if_encrypted"
 snapctl set retention.max-count="$retention_max_count"
 snapctl set retention.max-age-days="$retention_max_age_days"
 snapctl set retention.max-size-mb="$retention_max_size_mb"
@@ -80,6 +86,7 @@ dump-level=${dump_level}
 extra-cmdline=${extra_cmdline}
 dump-partition=${dump_partition}
 dump-path=${dump_path}
+vmcore-if-encrypted=${vmcore_if_encrypted}
 retention.max-count=${retention_max_count}
 retention.max-age-days=${retention_max_age_days}
 retention.max-size-mb=${retention_max_size_mb}
@@ -96,6 +103,7 @@ KDUMP_DUMP_LEVEL="${dump_level}"
 KDUMP_EXTRA_CMDLINE="${extra_cmdline}"
 KDUMP_DUMP_PARTITION="${dump_partition}"
 KDUMP_DUMP_PATH="${dump_path}"
+KDUMP_VMCORE_IF_ENCRYPTED="${vmcore_if_encrypted}"
 KDUMP_RETENTION_MAX_COUNT="${retention_max_count}"
 KDUMP_RETENTION_MAX_AGE_DAYS="${retention_max_age_days}"
 KDUMP_RETENTION_MAX_SIZE_MB="${retention_max_size_mb}"

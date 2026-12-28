@@ -41,6 +41,7 @@ KDUMP_PARTITION="$(parse_cmdline_param kdump.partition)"
 KDUMP_UUID="$(parse_cmdline_param kdump.uuid)"
 KDUMP_PATH="$(parse_cmdline_param kdump.path)"
 KDUMP_LEVEL="$(parse_cmdline_param kdump.level)"
+KDUMP_VMCORE="$(parse_cmdline_param kdump.vmcore)"
 
 # Apply defaults if not supplied
 KDUMP_PARTITION="${KDUMP_PARTITION:-LABEL=ubuntu-seed}"
@@ -259,11 +260,14 @@ CINFO
 
   # Capture kernel memory dump
   if [ -r /proc/vmcore ]; then
-    echo "kdump: Capturing vmcore (this may take a while)..."
+    echo "kdump: Saving the dump (this may take a while)..."
 
+    if [ "$KDUMP_VMCORE" = no ]; then
+      # The loader found an open encrypted disk
+      out="kdump: No vmcore, because it would contain the key of the encrypted disk. To save it anyway: snap set kdump vmcore-if-encrypted=true"
     # Use makedumpfile with compression and filtering
     # -c = compress, -d = dump level from snap config (31 excludes all unnecessary pages)
-    if out=$(/usr/bin/makedumpfile -c -d "$KDUMP_LEVEL" /proc/vmcore "$CRASH_DIR/vmcore.dump" 2>"$CRASH_DIR/makedumpfile.log"); then
+    elif out=$(/usr/bin/makedumpfile -c -d "$KDUMP_LEVEL" /proc/vmcore "$CRASH_DIR/vmcore.dump" 2>"$CRASH_DIR/makedumpfile.log"); then
       echo "kdump: vmcore captured successfully"
     else
       # No raw copy of /proc/vmcore instead: it is as large as RAM and would

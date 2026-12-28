@@ -7,7 +7,7 @@ A kernel crash dump (kdump) snap for Ubuntu Core. Captures kernel memory dumps w
 - **Auto-detection**: Automatically detects the kernel snap (no hardcoded kernel names)
 - **Refresh handling**: Loads the crash kernel at every boot, so it follows kernel snap updates
 - **Multi-platform**: Built for amd64, arm64 and armhf. Loads pc-kernel's `kernel.efi`, FIT images and raw `Image`, zImage or bzImage kernels (see [Supported Platforms](#supported-platforms))
-- **FDE compatible**: Writes crash dumps to ubuntu-seed (unencrypted) partition, so the crash kernel needs no encryption keys. Not yet usable with TPM-backed encryption, which needs Secure Boot (see [Supported Platforms](#supported-platforms))
+- **FDE compatible**: Writes crash dumps to ubuntu-seed (unencrypted) partition, so the crash kernel needs no encryption keys. With disk encryption, it saves only the kernel log by default (see [Encrypted Devices](#encrypted-devices)). Not yet usable with TPM-backed encryption, which needs Secure Boot (see [Supported Platforms](#supported-platforms))
 - **Minimal footprint**: Uses a tiny initrd with busybox and makedumpfile for efficient capture
 - **Compressed dumps**: Uses makedumpfile with filtering and compression to minimize dump size
 
@@ -132,6 +132,10 @@ sudo snap set kdump dump-partition=/dev/sdb1
 # Set the path within the partition (default: /kdump)
 sudo snap set kdump dump-path=/kdump
 
+# Save a vmcore even if disk encryption is active (default: false). It contains
+# the key of the encrypted disk, see "Encrypted Devices" below.
+sudo snap set kdump vmcore-if-encrypted=true
+
 # Retention policy (applied at every boot, snap refresh and "snap set"). It also
 # deletes the oldest dumps if there is no room for another one (a quarter more
 # than the largest), but never the newest complete vmcore.
@@ -155,13 +159,21 @@ After a crash, dumps are saved to the configured partition and path (default: `u
 
 ```
 <dump-partition>:<dump-path>/<crash-id>/
-├── vmcore.dump      # Compressed kernel memory dump
+├── vmcore.dump      # Compressed kernel memory dump (by default not on encrypted devices)
 ├── dmesg.log        # Kernel log extracted from vmcore
 ├── crash.info       # Crash metadata (ID, time, kernel version)
 └── makedumpfile.log # makedumpfile output (for debugging)
 ```
 
 The `<crash-id>` is derived from the boot_id at crash time.
+
+### Encrypted Devices
+
+The kernel's memory holds the key of every encrypted disk that is open, and no `dump-level` leaves it out. The dump partition is not encrypted, so with a `vmcore.dump` on it, anyone who gets the device or a copy of that file could decrypt the disk. So if such a disk is open when kdump loads the crash kernel, a crash saves only the kernel log and no `vmcore.dump`. If you open one later, run `sudo kdump.reload`.
+
+kdump finds disks that are encrypted with dm-crypt, such as LUKS, which Ubuntu Core uses. It does not find file systems with their own encryption, such as fscrypt, eCryptfs or ZFS.
+
+If you need the vmcore, for example on a test device, use `sudo snap set kdump vmcore-if-encrypted=true`, and keep the file as secret as the key itself. The same goes for each `vmcore.dump` that an older version of this snap saved on an encrypted device.
 
 ## Analyzing Crash Dumps
 

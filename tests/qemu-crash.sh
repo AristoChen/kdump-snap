@@ -2,7 +2,8 @@
 # End-to-end crash test of the kdump snap on Ubuntu Core 24 (amd64 or arm64)
 # in QEMU, with Secure Boot, a software TPM (so the install uses full disk
 # encryption) and an NVMe disk. It installs the snap, reserves crash memory,
-# panics the VM and checks that a vmcore lands on ubuntu-seed.
+# panics the VM and checks that a vmcore lands on ubuntu-seed or, if the disk
+# is encrypted, only the kernel log.
 #
 # usage: tests/qemu-crash.sh IMAGE SNAP USER
 #
@@ -51,7 +52,7 @@
 #
 # Needs qemu-utils, swtpm, and qemu-system-x86 and ovmf (amd64) or
 # qemu-system-arm and qemu-efi-aarch64 (arm64); runs as a normal user, in
-# the kvm group for amd64. Exits 0 only if a non-empty vmcore was written.
+# the kvm group for amd64. Exits 0 only if the right file was written.
 set -eu
 
 [ $# -eq 3 ] && [ -f "$1" ] && [ -f "$2" ] || {
@@ -184,8 +185,15 @@ grep -a 'kdump:' "$WORK/serial.log" || true
 dir=/run/mnt/ubuntu-seed/kdump
 id=$(vm sudo cat "$dir/last_crash_id") || die "nothing written to $dir"
 vm sudo ls -l "$dir/$id"
-vm sudo test -s "$dir/$id/vmcore.dump" || {
+file=vmcore.dump
+if [ "$SECURE_BOOT" != 0 ]; then
+    # The disk is encrypted, and a vmcore would contain its key.
+    file=dmesg.log
+    vm sudo test ! -e "$dir/$id/vmcore.dump" || die "vmcore in $dir/$id, although the disk is encrypted"
+    vm sudo grep -q vmcore-if-encrypted "$dir/$id/makedumpfile.log" || die "no reason in makedumpfile.log"
+fi
+vm sudo test -s "$dir/$id/$file" || {
     vm sudo cat "$dir/$id/makedumpfile.log" "$dir/$id/error" 2>/dev/null || true
-    die "no vmcore in $dir/$id"
+    die "no $file in $dir/$id"
 }
-echo "PASS: vmcore written to $dir/$id"
+echo "PASS: $file written to $dir/$id"
