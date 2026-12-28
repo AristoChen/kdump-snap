@@ -1,6 +1,6 @@
 name: kdump
 base: core24
-version: '0.3'
+version: '0.4'
 summary: Kernel crash dump loader for Ubuntu Core
 description: |
   Loads the kdump capture kernel on Ubuntu Core 24.
