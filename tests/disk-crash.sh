@@ -1,15 +1,16 @@
 #!/bin/sh
-# Crash test of the kdump snap on different kinds of disks, in QEMU (amd64).
+# Crash test of the kdump snap on different kinds of disks, in QEMU.
 # For each disk setup at the end of this script, a small VM boots the kernel
 # of a pc-kernel snap with the core24 snap as its root, runs the kdump snap's
 # configure hook and loader, and panics. The crash kernel must then save a
 # complete dump with the right date on the right disk, and leave free memory
 # out of it. If an encrypted disk is open, it must save only the kernel log.
-# All setups run at the same time, in about a minute.
+# All setups run at the same time, in about a minute. On arm64, QEMU emulates
+# the CPU, so only two of them run there, in a few minutes.
 #
 # This covers what depends on the disk: the modules and the partition name
-# that the loader gives the crash kernel. There is no snapd, udev, gadget,
-# firmware or Secure Boot here; qemu-crash.sh has them all, but only one disk.
+# that the loader gives the crash kernel. There is no snapd, udev, gadget or
+# Secure Boot here; qemu-crash.sh has them all, but only one disk.
 #
 # usage: tests/disk-crash.sh KDUMP_SNAP PC_KERNEL_SNAP CORE24_SNAP
 #
@@ -18,8 +19,11 @@
 #                   snap download --channel=24/stable pc-kernel
 #   CORE24_SNAP     the base of the kdump snap, from snap download core24
 #
-# Needs qemu-system-x86, squashfs-tools, binutils, fdisk, dosfstools, mtools
-# and makedumpfile, and runs as a normal user. Without access to /dev/kvm it
+# The snaps must be for the architecture of this machine, amd64 or arm64.
+#
+# Needs qemu-system-x86 (amd64) or qemu-system-arm and qemu-efi-aarch64
+# (arm64), squashfs-tools, binutils, fdisk, dosfstools, mtools and
+# makedumpfile, and runs as a normal user. Without access to /dev/kvm it
 # works too, but takes several times longer. Exits 0 only if every setup
 # saved its dump.
 set -eu
@@ -29,6 +33,19 @@ set -eu
     exit 2
 }
 KDUMP=$(realpath "$1") KERNEL=$(realpath "$2") CORE24=$(realpath "$3")
+case $(uname -m) in
+    x86_64)
+        # Without no_timer_check, a kernel that is emulated on a slow machine can
+        # panic at boot: "IO-APIC + timer doesn't work!"
+        qemu="qemu-system-x86_64 -accel kvm -accel tcg -machine q35 -cpu max"
+        args="console=ttyS0,115200 no_timer_check" ;;
+    aarch64)
+        # Ubuntu 24.04's QEMU cannot unpack 7.0 kernels, but under UEFI they do it
+        # themselves.
+        qemu="qemu-system-aarch64 -accel tcg,thread=multi -machine virt -cpu max,pauth-impdef=on
+            -bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd"
+        args=console=ttyAMA0,115200 only=" nvme encrypted " ;;
+esac
 
 WORK=$(mktemp -d -t kdump-disks.XXXXXX) pids=
 trap 'rm -rf "$WORK/tmp"; echo "VM logs kept in $WORK"' EXIT
@@ -59,7 +76,7 @@ cat >/snap/bin/snapctl <<'EOS'
 #!/bin/sh
 case "$1 $2" in
     "get dump-partition") echo "$DUMP_PARTITION" ;;
-    "get extra-cmdline") echo console=ttyS0,115200 no_timer_check ;;
+    "get extra-cmdline") echo "$ARGS" ;;
     "get vmcore-if-encrypted") echo "$VMCORE_IF_ENCRYPTED" ;;
 esac
 EOS
@@ -87,8 +104,6 @@ exec taskset -c 1 sleep 1
 EOF
 
 # Crash a VM with the dump-partition setting $2 and the QEMU options $3...
-# Without no_timer_check, a kernel that is emulated on a slow machine can panic
-# at boot: "IO-APIC + timer doesn't work!"
 crash() {
     local name="$1" partition="$2" log="$WORK/$1.log" start
     shift 2
@@ -97,9 +112,9 @@ crash() {
     mkdir "$name"
     if (
         set -x
-        timeout --foreground 1200 qemu-system-x86_64 -accel kvm -accel tcg -machine q35 -cpu max -smp 2 -m 1024 \
-            -kernel vmlinuz -append "root=/dev/vda init=/bin/sh console=ttyS0,115200 quiet panic=-1 \
-                no_timer_check crashkernel=256M DUMP_PARTITION=$partition -- /dev/vdb" \
+        timeout --foreground 1200 $qemu -smp 2 -m 1024 \
+            -kernel vmlinuz -append "root=/dev/vda init=/bin/sh $args quiet panic=-1 \
+                crashkernel=256M ARGS=\"$args\" DUMP_PARTITION=$partition -- /dev/vdb" \
             -drive if=virtio,format=raw,readonly=on,file="$CORE24" \
             -drive if=virtio,format=raw,readonly=on,file=init \
             -drive if=virtio,format=raw,readonly=on,file="$KDUMP" \
@@ -127,7 +142,7 @@ crash() {
         return 1
     fi
 }
-start() { crash "$@" & pids="$pids $!"; }
+start() { case "${only:- $1 }" in *" $1 "*) crash "$@" & pids="$pids $!" ;; esac; }
 
 start nvme LABEL=ubuntu-seed -device nvme,serial=1,drive=seed
 start nvme-2-controllers LABEL=ubuntu-seed -device nvme-subsys,id=nvm \

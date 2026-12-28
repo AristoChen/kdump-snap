@@ -53,17 +53,21 @@ jobs:
       fail-fast: false
       matrix:
         track: [24, 26]
-    runs-on: ubuntu-24.04
+        arch: [amd64, arm64]
+        include:
+          - { arch: amd64, runner: ubuntu-24.04, qemu: qemu-system-x86 }
+          - { arch: arm64, runner: ubuntu-24.04-arm, qemu: qemu-system-arm qemu-efi-aarch64 }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: kdump-amd64
+          name: kdump-${{ matrix.arch }}
       - name: Install QEMU and download the snaps
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 squashfs-tools binutils fdisk dosfstools mtools makedumpfile
+          sudo apt-get install -y --no-install-recommends ${{ matrix.qemu }} squashfs-tools binutils fdisk dosfstools mtools makedumpfile
           sudo chmod 666 /dev/kvm || echo "No KVM, so the VMs will be slow"
           snap download --basename=core24 core24
           snap download --basename=kernel --channel=${{ matrix.track }}/stable pc-kernel
