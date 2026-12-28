@@ -213,9 +213,11 @@ The snap is built for amd64, arm64 and armhf (32-bit ARM).
 | armhf (such as i.MX6 boards) | kernel.img (zImage or FIT image) | ✅ Tested on an i.MX6ULL EVK with classic Ubuntu 24.04 (zImage), otherwise in QEMU only |
 | amd64 (other kernel snaps) | vmlinuz/bzImage | Untested |
 
-The pc-kernel rows were tested with `tests/qemu-crash.sh`: a full crash capture on Ubuntu Core 24 in QEMU, with cdimage's dangerous-stable images (pc-kernel revision 1803 on amd64, 1804 on arm64).
+The pc-kernel rows were tested with `tests/qemu-crash.sh`: a full crash capture in QEMU, with cdimage's dangerous-stable images of Ubuntu Core 24 (pc-kernel revision 1803 on amd64, 1804 on arm64) and Ubuntu Core 26 (revision 4051 on amd64, 4054 on arm64).
 
-Secure Boot blocks kdump on both pc-kernel platforms today. Under Secure Boot the kernel only loads signed crash kernels, and the kernel inside pc-kernel's `kernel.efi` is unsigned. On arm64 the kernel is also built without `CONFIG_KEXEC_IMAGE_VERIFY_SIG`, so it refuses signed ones too. `kdump.log` then shows `Failed to load crash kernel: kexec_file_load failed: ...`. Ubuntu Core only encrypts the disk with the TPM when Secure Boot is on, so this also rules out every device that uses that encryption. Fixing it needs a signed kernel in pc-kernel and, on arm64, that kernel option.
+Secure Boot blocks kdump on both pc-kernel platforms today. Under Secure Boot the kernel only loads signed crash kernels, and the kernel inside pc-kernel's `kernel.efi` is unsigned. `kdump.log` then shows `Failed to load crash kernel: kexec_file_load failed: ...`. Ubuntu Core only encrypts the disk with the TPM when Secure Boot is on, so this also rules out every device that uses that encryption.
+
+Fixing it needs a signed kernel in pc-kernel. On arm64, the signature has to be on the unpacked `Image`: the 7.0 kernels are packed with zstd (EFI zboot), and the kernel does not accept a packed crash kernel, signed or not. arm64 kernels also need `CONFIG_KEXEC_IMAGE_VERIFY_SIG`, which current pc-kernels have, but older ones such as revision 1804 do not.
 
 An armhf kernel needs `CONFIG_KEXEC`, `CONFIG_CRASH_DUMP` and `CONFIG_PROC_VMCORE`. The Raspberry Pi kernels of Ubuntu Core 22 on armhf and Ubuntu Core 24 on arm64 have no kexec, so kdump cannot work with them.
 
